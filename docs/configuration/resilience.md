@@ -1,6 +1,6 @@
 # Resilience, Rate Limits, and Quota
 
-This page owns the Impulse v0.7.0 fields and validation rules for `resilience`.
+This page owns the Impulse v0.7.6 fields and validation rules for `resilience`.
 For a concise composable example, see the
 [Configuration Reference](/docs/configuration/reference#rate-limiting-and-quota).
 Redis deployment and incident guidance belongs in

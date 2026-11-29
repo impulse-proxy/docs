@@ -1,6 +1,6 @@
 # TLS Configuration
 
-This page owns the Impulse v0.7.0 fields and validation rules for downstream
+This page owns the Impulse v0.7.6 fields and validation rules for downstream
 and upstream Transport Layer Security (TLS). For a concise complete example,
 see the [Configuration Reference](/docs/configuration/reference#listeners-and-tls).
 For rotation procedures, see

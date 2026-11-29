@@ -103,7 +103,7 @@ Use this sequence:
 6. Use logs or traces for request-level detail, carrying forward the same
    canonical identities and reason value.
 
-For Impulse v0.7.0, the runtime snapshot reports observability contract version
+For Impulse v0.7.6, the runtime snapshot reports observability contract version
 `v1` and audit schema version `v1`. Treat a version change as a compatibility
 event for metrics consumers, runbooks, and audit consumers.
 

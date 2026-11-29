@@ -1,6 +1,6 @@
 # Control API Reference
 
-This page is the authority for Impulse v0.7.0 Control API endpoints, roles,
+This page is the authority for Impulse v0.7.6 Control API endpoints, roles,
 request fields, response fields, and HTTP status semantics.
 
 ## Open These First
@@ -237,9 +237,12 @@ The `observability` block is the runtime-introspection entry point for operators
 - `quota_backend_health_summary`
 - `recent_admin_actions`
 
-`dashboard_packages` is retained as a compatibility field. Impulse v0.7.0 does
-not ship the referenced Grafana files; treat these values as legacy identifiers,
-not resolvable assets.
+`dashboard_packages` is retained as a compatibility field. In the source
+checkout, the `retries_hedges` identifier is stale: the referenced Grafana
+dashboard and Prometheus rules remain shipped but query removed hedge series.
+Treat these values as legacy identifiers, not evidence that those series are
+available. The mismatch is tracked in
+[Observability Operations](/docs/operations/observability).
 
 Example:
 

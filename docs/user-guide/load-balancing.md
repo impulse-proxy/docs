@@ -43,7 +43,7 @@ backend address's TLS scheme.
 ## Configuration Shape
 
 Each upstream owns its strategy. Omitting `load_balancing` selects
-`round-robin`; the top-level `load_balancing` field is not a v0.7.0 fallback.
+`round-robin`; the top-level `load_balancing` field is not a v0.7.6 fallback.
 
 ```yaml
 load_balancing:

@@ -1,6 +1,6 @@
 # Protocol Support
 
-This page describes the protocol behavior implemented by Impulse v0.7.0. It is
+This page describes the protocol behavior implemented by Impulse v0.7.6. It is
 a support contract, not a QUIC or HTTP tutorial. For protocol definitions, use
 the RFC links at the end of the page.
 
@@ -14,9 +14,10 @@ port number:
 | Pingora ingress | TCP and TLS | HTTP/2 or HTTP/1.1 | Production data path |
 | HTTP/3 ingress | UDP, QUIC, and TLS 1.3 | HTTP/3 | Experimental data path |
 
-Both paths use the same active runtime generation, routing, admission,
-backend-selection, and upstream transport services. Only connection handling,
-request decoding, and response writeback are protocol-specific.
+Both paths use the same active runtime generation, routing, and policy
+services. Pingora owns H1/H2 backend selection and proxy exchange; HTTP/3 uses
+its separate forwarding path. Connection handling, request decoding, and
+response writeback are protocol-specific.
 
 Impulse does not provide a cleartext HTTP/1.1 listener or h2c ingress. Opening
 only the UDP port is also insufficient for compatibility clients: production
@@ -46,7 +47,7 @@ the current request or guarantee that a client switches protocols.
 
 The configurable limits below are documented fully in the
 [Configuration Reference](/docs/configuration/reference). Values shown are the
-v0.7.0 defaults.
+v0.7.6 defaults.
 
 | Configuration field | Default | Effect |
 | --- | ---: | --- |
@@ -133,8 +134,9 @@ HTTP version:
 | `host:port` or schemeless hostname, `protocol: auto` | HTTPS by default, with HTTP/2 or HTTP/1.1 negotiated through ALPN |
 | Any accepted address with `protocol: http1` or `protocol: http2` | Selects the named HTTP version; TLS remains determined by the address scheme |
 
-HTTP/1.1 and HTTP/2 connections use separate internal pools behind the shared
-transport façade. Impulse does not forward to backends over HTTP/3.
+Pingora owns HTTP/1.1 and HTTP/2 upstream connection pools and exchanges.
+HTTP/3 upstream execution uses the separate transport path. Impulse does not
+forward to backends over HTTP/3.
 
 ## Known Unsupported or Partial Features
 

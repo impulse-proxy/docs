@@ -68,11 +68,12 @@ Exact controls:
 
 ## Pingora Ingress
 
-Pingora ingress is the production public H1/H2 adapter, not an administrative
-channel. It accepts HTTP/1.1 or HTTP/2 over TCP/TLS on the configured
-listener port and advertises HTTP/3 availability. It shares the active runtime
-generation, request policy, routing, admission, backend selection, and upstream
-transport with experimental HTTP/3 ingress.
+Pingora's proxy path is the production public H1/H2 path, not an administrative
+channel. It accepts HTTP/1.1 or HTTP/2 over TCP/TLS on the configured listener
+port and advertises HTTP/3 availability. It shares the active runtime
+generation, request policy, routing, and admission with experimental HTTP/3.
+Pingora owns H1/H2 backend selection and proxy exchange; HTTP/3 uses its
+separate forwarding path.
 
 Protocol-specific parsing, connection handling, response writeback, and the
 supported HTTP/1.1 WebSocket upgrade path remain separate code paths. That
