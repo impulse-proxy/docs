@@ -12,19 +12,20 @@ ownership. This page defines transport and backend lifecycle behavior.
 `impulse-config` normalizes each backend address into an endpoint and transport
 kind:
 
-| Configured backend address | Normalized upstream behavior |
+| Configured address and protocol | Upstream behavior |
 | --- | --- |
-| `http://host[:port]` | Cleartext HTTP/1.1; default port `80` |
-| `https://host[:port]` | HTTP/2 over TLS; default port `443` |
-| `host:port` or a schemeless hostname | HTTP/2 over TLS; HTTPS is the default |
+| `http://host[:port]`, `protocol: auto` (default) | Cleartext HTTP/1.1; default port `80` |
+| `https://host[:port]`, `protocol: auto` (default) | TLS with HTTP/2 or HTTP/1.1 negotiated through ALPN; default port `443` |
+| `host:port` or schemeless hostname, `protocol: auto` | HTTPS by default, with HTTP/2 or HTTP/1.1 negotiated through ALPN |
+| Any accepted address with `protocol: http1` or `protocol: http2` | Selects the named HTTP version; TLS remains determined by the address scheme |
 
 Backend addresses cannot contain a path, query, or fragment. HTTPS certificate
 verification is enabled by default and may use configured trust roots and an
-upstream client identity. Impulse does not forward to backends over
-HTTP/3.
+upstream client identity. Impulse does not forward to backends over HTTP/3.
 
-Selection does not choose the wire implementation. It returns a backend;
-transport consumes the normalized transport kind for that backend.
+The per-backend `protocol` setting chooses the upstream HTTP version;
+`address` independently determines whether the connection uses TLS. Selection
+returns a backend, and transport consumes its normalized endpoint and protocol.
 
 ## Transport Boundary
 
@@ -124,8 +125,10 @@ for the swap contract.
 
 ## Invariants
 
-- Explicit `http://` means cleartext upstream HTTP/1.1.
-- HTTPS and schemeless endpoints mean upstream HTTP/2 over TLS.
+- `protocol: auto` negotiates HTTP/2 or HTTP/1.1 for TLS backends and uses
+  HTTP/1.1 for cleartext HTTP backends.
+- The backend `protocol` setting and address scheme control the HTTP version
+  and TLS independently.
 - Routing selects an upstream; load balancing selects a backend; transport
   realizes that backend's normalized protocol.
 - DNS failure does not discard the last usable address set.

@@ -94,9 +94,17 @@ These defaults apply to the top-level `upstream_tls` block and to per-upstream `
 | --- | --- | --- |
 | `upstream.<name>.load_balancing.type` | `"round-robin"` | Applied when the upstream omits `load_balancing` |
 | `upstream.<name>.load_balancing.key` | `null` | No hash/sticky key source by default |
+| `upstream.<name>.auth` | object defaults | No authentication or authorization policy unless configured |
 | `upstream.<name>.host_policy.mode` | `pass_through` | Preserve downstream host by default |
 | `upstream.<name>.host_policy.host` | `null` | No rewrite target |
 | `upstream.<name>.forwarded_headers.mode` | `overwrite` | Impulse rewrites forwarded headers by default |
+| `upstream.<name>.compression.enabled` | `false` | Compression is disabled by default |
+| `upstream.<name>.compression.minimum_size_bytes` | `1024` | Minimum eligible response size when compression is enabled |
+| `upstream.<name>.cache.enabled` | `false` | Response caching is disabled by default |
+| `upstream.<name>.cache.max_bytes` | `67108864` | 64 MiB storage budget when cache is enabled |
+| `upstream.<name>.cache.max_entries` | `10000` | Entry cap when cache is enabled |
+| `upstream.<name>.cache.max_object_bytes` | `1048576` | 1 MiB object cap when cache is enabled |
+| `upstream.<name>.cache.max_ttl_secs` | `300` | Maximum origin freshness when cache is enabled |
 | `upstream.<name>.tls` | `null` | Uses global `upstream_tls` unless an override block is set |
 
 ### Route Defaults
@@ -111,6 +119,7 @@ These defaults apply to the top-level `upstream_tls` block and to per-upstream `
 
 | Field | Default | Notes |
 | --- | --- | --- |
+| `upstream.<name>.backends[].protocol` | `auto` | TLS backends negotiate HTTP/2 or HTTP/1.1; cleartext HTTP uses HTTP/1.1. See [Routing and Upstreams](/docs/configuration/routing-and-upstreams#backends) |
 | `upstream.<name>.backends[].weight` | `100` | Equal weight unless overridden |
 | `upstream.<name>.backends[].health_check` | `null` | No active health check block unless configured |
 
@@ -135,18 +144,23 @@ These apply when a backend provides a `health_check` object and omits individual
 | `log.file.enabled` | `false` | Logs go to stderr unless file logging is enabled |
 | `log.file.path` | `"/var/log/impulse/impulse.log"` | Used only when file logging is enabled |
 | `log.format` | `plain` | Human-readable text output |
+| `log.access.mode` | `errors_only` | Successful request access lines are off by default; errors still produce access records |
+| `log.access.sample_ratio` | `0.01` | Fraction of successful requests logged when mode is `sampled`; range `0.0`–`1.0` |
+
+`log.access.mode` also accepts `sampled` and `full`. The sample ratio applies
+only in `sampled` mode.
 
 ## Performance Defaults
 
 | Field | Default | Notes |
 | --- | --- | --- |
-| `performance.worker_threads` | `1` | Data-plane worker count |
+| `performance.worker_threads` | detected CPU count | Uses available parallelism, capped by Linux cgroup CPU quota when present; minimum is `1` |
 | `performance.control_plane_threads` | `2` | Tokio control-plane worker count |
 | `performance.packet_shards_per_worker` | `1` | Preserves single-loop packet processing by default |
 | `performance.packet_shard_queue_capacity` | `2048` | Bounded queue depth per shard |
 | `performance.packet_shard_queue_max_bytes` | `67108864` | 64 MiB queued-byte cap per shard |
 | `performance.reuseport` | `true` | Multi-socket reuse is enabled by default |
-| `performance.pin_workers` | `false` | CPU pinning is off by default |
+| `performance.pin_http3_workers` | `false` | HTTP/3 worker CPU pinning is off; `pin_workers` remains an accepted YAML alias |
 | `performance.global_inflight_limit` | `4096` | Global request concurrency cap |
 | `performance.per_upstream_inflight_limit` | `1024` | Per-upstream concurrency cap |
 | `performance.inflight_acquire_wait_ms` | `0` | No micro-wait before shedding |
@@ -160,10 +174,13 @@ These apply when a backend provides a `health_check` object and omits individual
 | `performance.udp_send_buffer_bytes` | `8388608` | 8 MiB UDP send buffer |
 | `performance.h2_pool_max_idle_per_backend` | `256` | Idle HTTP/2 connection pool cap per backend |
 | `performance.h2_pool_idle_timeout_ms` | `90000` | Idle HTTP/2 pool timeout |
+| `performance.h2_stream_window_bytes` | `8388608` | HTTP/2 upstream stream flow-control window; range `1`–`2147483647` |
+| `performance.h2_connection_window_bytes` | `8388608` | HTTP/2 upstream connection flow-control window; range `1`–`2147483647` |
 | `performance.backend_dns_refresh_enabled` | `false` | Hostname backend refresh off by default |
 | `performance.backend_dns_refresh_interval_ms` | `30000` | DNS refresh interval |
 | `performance.per_backend_inflight_limit` | `64` | Per-backend concurrency cap |
 | `performance.connection_rate_limit_enabled` | `true` | Compile a connection-rate plugin into the active generation when available |
+| `performance.connection_rate_limit_exact_global` | `false` | HTTP/3 connection-rate limits use per-worker buckets unless exact global sharing is enabled |
 | `performance.new_connections_per_sec` | `2000` | Token-bucket steady refill rate |
 | `performance.new_connections_burst` | `500` | Token-bucket burst size |
 | `performance.max_active_connections` | `20000` | Hard active connection cap |
@@ -295,6 +312,7 @@ These apply when a backend provides a `health_check` object and omits individual
 | `observability.metrics.allow_non_loopback` | `false` | Remote metrics require explicit opt-in and control-plane mTLS |
 | `observability.metrics.port` | `9901` | Default metrics port |
 | `observability.metrics.path` | `"/metrics"` | Default scrape path |
+| `observability.metrics.detailed_plugin_timing` | `false` | Detailed asynchronous plugin timing metrics are opt-in |
 | `observability.metrics.max_connections` | `512` | Concurrent metrics connections cap |
 | `observability.metrics.connection_timeout_ms` | `30000` | Metrics connection timeout |
 
@@ -313,8 +331,28 @@ These apply when a backend provides a `health_check` object and omits individual
 | `observability.control_api.reload_path` | `"/admin/runtime/reload"` | Full config hot-reload path |
 | `observability.control_api.reload_certs_path` | `"/admin/runtime/reload-certs"` | Certificate reload path |
 | `observability.control_api.auth_token` | `null` | One valid bearer credential or required mTLS is needed when the API is enabled |
+| `observability.control_api.auth_token_ref` | `null` | No secret reference for the legacy bearer token |
 | `observability.control_api.max_connections` | `256` | Concurrent control API connections cap |
 | `observability.control_api.connection_timeout_ms` | `30000` | Control API connection timeout |
+| `observability.control_api.tls.client_auth.mode` | `disabled` | Client certificates are not used for API authentication by default |
+| `observability.control_api.tls.client_auth.ca_file` | `null` | No client certificate CA file |
+| `observability.control_api.tls.client_auth.ca_dir` | `null` | No client certificate CA directory |
+| `observability.control_api.auth.bearer_tokens` | `[]` | No role-bearing bearer tokens |
+| `observability.control_api.auth.identity_source` | `null` | No external identity source |
+| `observability.control_api.auth.bearer_tokens[].role` | `viewer` | Default role when a bearer token omits its role |
+| `observability.control_api.auth.bearer_tokens[].actor_id` | `null` | No actor identifier unless configured |
+| `observability.control_api.authorization.protect_health` | `false` | Health probe is not role-protected by default |
+| `observability.control_api.authorization.protect_ready` | `false` | Readiness probe is not role-protected by default |
+| `observability.control_api.authorization.runtime_read_role` | `viewer` | Minimum role for runtime reads |
+| `observability.control_api.authorization.runtime_mutate_role` | `operator` | Minimum role for runtime mutations |
+| `observability.control_api.authorization.restart_role` | `admin` | Minimum role for restart requests |
+| `observability.control_api.ip_allowlist.cidrs` | `[]` | No source-IP CIDR allowlist |
+| `observability.control_api.ip_allowlist.trusted_proxy_cidrs` | `[]` | No trusted proxy CIDRs |
+| `observability.control_api.ip_allowlist.trust_proxy_headers` | `false` | Forwarded source-IP headers are not trusted |
+| `observability.control_api.audit.enabled` | `false` | Administrative audit output is disabled by default |
+| `observability.control_api.audit.format` | `json` | JSON audit records |
+| `observability.control_api.audit.sink` | `log` | Audit records use the application log when enabled |
+| `observability.control_api.audit.file_path` | `null` | No audit file path |
 
 ### Tracing
 
@@ -333,6 +371,14 @@ These apply when a backend provides a `health_check` object and omits individual
 | `observability.routing.include_reason` | `true` | Include decision reasons when routing transparency is enabled |
 | `observability.routing.expose_header` | `false` | Response header exposure disabled by default |
 | `observability.routing.header_name` | `"x-impulse-route-decision"` | Default transparency header name |
+
+## Secrets Defaults
+
+| Field | Default | Notes |
+| --- | --- | --- |
+| `secrets.default_provider` | `null` | No default secret provider |
+| `secrets.providers` | `{}` | No providers configured |
+| `secrets.providers.<name>.base_dir` | `null` | File providers have no base directory unless configured |
 
 ## Security Defaults
 

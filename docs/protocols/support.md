@@ -122,14 +122,16 @@ before production use.
 
 ## Backend Protocols
 
-Downstream protocol does not determine backend protocol. Impulse selects the
-backend transport from the normalized backend address:
+Downstream protocol does not determine backend protocol. Backend addresses set
+the scheme and TLS behavior; `upstream.<name>.backends[].protocol` selects the
+HTTP version:
 
-| Backend address | Upstream behavior |
+| Address and `protocol` | Upstream behavior |
 | --- | --- |
-| `http://host[:port]` | Cleartext HTTP/1.1; default port `80` |
-| `https://host[:port]` | HTTP/2 over TLS; default port `443` |
-| `host:port` or schemeless hostname | HTTP/2 over TLS; HTTPS is the default |
+| `http://host[:port]`, `protocol: auto` (default) | Cleartext HTTP/1.1; default port `80` |
+| `https://host[:port]`, `protocol: auto` (default) | TLS with HTTP/2 or HTTP/1.1 negotiated through ALPN; default port `443` |
+| `host:port` or schemeless hostname, `protocol: auto` | HTTPS by default, with HTTP/2 or HTTP/1.1 negotiated through ALPN |
+| Any accepted address with `protocol: http1` or `protocol: http2` | Selects the named HTTP version; TLS remains determined by the address scheme |
 
 HTTP/1.1 and HTTP/2 connections use separate internal pools behind the shared
 transport façade. Impulse does not forward to backends over HTTP/3.

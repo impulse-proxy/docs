@@ -111,8 +111,8 @@ what the terminal result means.
   decision unless the downstream protocol itself requires different behavior.
 - A route resolves to an upstream before that upstream's policy is evaluated.
 - Backend selection and transport execution remain separate decisions.
-- Only explicit `http://` backends use upstream HTTP/1.1; HTTPS and schemeless
-  backends use upstream HTTP/2 over TLS.
+- The per-backend `protocol` field controls upstream HTTP version selection;
+  the address scheme independently controls TLS.
 - Every terminal path records an outcome once and releases its accounting and
   admission state.
 

@@ -64,8 +64,11 @@ callers before changing a boundary.
 - HTTP health classification treats 2xx/3xx as success, 4xx as neutral, and
   5xx as failure; timeout and transport failures are also unhealthy signals
   subject to configured thresholds and cooldowns.
-- `http://` backends use HTTP/1.1 and `https://` or schemeless secure backends
-  use HTTP/2; downstream protocol does not select the backend protocol.
+- The per-backend `protocol` field (`auto`, `http1`, or `http2`) selects the
+  upstream HTTP version; the address scheme independently controls TLS.
+  `auto` negotiates HTTP/2 or HTTP/1.1 for TLS backends and uses HTTP/1.1 for
+  cleartext HTTP. The downstream protocol does not select the backend
+  protocol.
 - Listener certificate reload is not configuration activation, and upstream
   TLS material remains generation-owned.
 - Control-plane services observe the canonical runtime and must not become
