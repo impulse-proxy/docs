@@ -1,8 +1,8 @@
 # Transport and Backend Lifecycle
 
 This page joins two adjacent but separate concerns: how a selected backend is
-used for one request, and how that backend's resolution, health, membership,
-and clients evolve over time.
+used for one request, and how that backend's resolution, health, and membership
+evolve over time.
 
 See [Architecture Overview](/docs/architecture/overview) for subsystem
 ownership. This page defines transport and backend lifecycle behavior.
@@ -24,102 +24,96 @@ verification is enabled by default and may use configured trust roots and an
 upstream client identity. Impulse does not forward to backends over HTTP/3.
 
 The per-backend `protocol` setting chooses the upstream HTTP version;
-`address` independently determines whether the connection uses TLS. Selection
-returns a backend, and transport consumes its normalized endpoint and protocol.
+`address` independently determines whether the connection uses TLS. Pingora
+uses its selected backend peer for H1/H2; the HTTP/3 path consumes the
+generation's normalized endpoint and protocol.
 
 ## Transport Boundary
 
-`UpstreamTransportPool` is the canonical façade. Edge supplies a backend
-identity and canonical request; the pool dispatches internally to its H1 or H2
-client pool.
-
-Transport owns:
-
-- protocol-specific connection creation and reuse
-- per-backend inflight and idle-client behavior configured for transport
-- connect and execution timeouts
-- DNS-aware connection establishment
-- backend-client rotation after effective address changes
-- mapping protocol/pool failures into transport-facing errors
-- HTTP/1.1 upgrade execution for a compatible Pingora tunnel
-
-Edge retains request deadlines, admission, circuit and retry decisions,
-alternate backend selection, body streaming guardrails, downstream writeback,
-and terminal outcome meaning.
+For HTTP/1.1 and HTTP/2, edge implements Pingora's `ProxyHttp` contract and
+hands Pingora the selected backend peer. Pingora owns connection creation,
+keep-alive pooling, HTTP/2 multiplexing, and the upstream exchange. For HTTP/3,
+the separate transport path retains its own connection and exchange handling.
+Shared edge policy owns admission, circuit and retry decisions, deadlines,
+body guardrails, and terminal outcome meaning.
 
 ## Execution Flow
 
 ```mermaid
 flowchart LR
-    route["Resolved upstream"] --> select["LB selects backend"]
-    select --> build["Bridge builds H1 or H2 request"]
-    build --> pool["UpstreamTransportPool"]
-    pool --> h1["H1 pool"]
-    pool --> h2["H2 pool with TLS"]
-    h1 --> result["Canonical response or error"]
-    h2 --> result
+    route["Resolved upstream"] --> select["Pingora selector or HTTP/3 selector"]
+    select --> build["Protocol request preparation"]
+    build --> pingora["Pingora ProxyHttp H1/H2 exchange"]
+    build --> h3["HTTP/3-side transport"]
+    pingora --> result["Response or error"]
+    h3 --> result
     result --> feedback["Outcome and lifecycle feedback"]
 ```
 
-H1 and H2 are intentionally not identical internally. Their connection and
-pool differences remain behind the façade so Pingora and HTTP/3 forwarding
-do not branch on protocol mechanics.
+H1 and H2 connection handling is owned by Pingora. The HTTP/3 path remains
+separate and does not use Pingora's H1/H2 upstream pool.
 
 ## Backend Lifecycle Model
 
-The lifecycle coordinator maintains one operator-visible model assembled from:
+For H1/H2, Pingora backends and selectors own the active membership and
+readiness state used for selection. Impulse publishes DNS-derived membership
+and exposes bounded snapshots for operations. The HTTP/3 path uses its
+generation-owned lifecycle view.
+
+The operator-visible backend model includes:
 
 | State | Meaning |
 | --- | --- |
 | Identity | Stable backend key based on the configured backend address string |
 | Resolution | Authority host/port, address kind, resolved socket addresses, last successful refresh, and refresh generation |
 | Health | Unknown, healthy, or unhealthy with a canonical reason |
-| Membership | Active, suppressed, or removed placement state |
-| Placement | Upstream pools that contain the backend and their pool-local state |
+| Membership | Current backend membership published to Pingora discovery |
+| Placement | Selectors/upstreams that contain the backend |
 
-Pool-local eligibility and accounting remain separate from typed lifecycle
-events, transitions, inventory, and operator snapshots.
+Pingora's selector applies readiness and exclusion filtering for H1/H2.
+Inventory and readiness views are derived from the same backend state used for
+selection.
 
-## DNS Refresh and Client Rotation
+## DNS Refresh and Discovery Membership
 
 Hostname backends use the shared DNS resolver and lifecycle store:
 
 1. A refresh resolves the configured authority.
 2. Lifecycle classifies the result as changed, unchanged, empty, or failed.
-3. Successful changed addresses update resolution state and request transport
-   client rotation.
+3. Successful changed addresses update resolution state and publish refreshed
+   Pingora discovery membership.
 4. Empty or failed refreshes preserve the last usable address set rather than
    erasing it.
-5. Rotation success or failure is recorded independently from DNS success.
+5. Discovery publication success or failure is tracked independently from DNS
+   resolution success.
 
 The resolver/cache is process-scoped and survives generation activation;
-candidate backend definitions, transport pools, and lifecycle views are rebuilt
-for the active generation.
+candidate backend definitions, Pingora selectors, and lifecycle views are
+prepared for the active generation.
 
 ## Health and Request Feedback
 
-Active checks and passive request outcomes enter lifecycle as typed
-observations. Lifecycle decides the transition and keeps pool health and the
-canonical snapshot aligned.
+Active checks and passive request outcomes update the readiness state used by
+Pingora selectors and the canonical runtime inventory.
 
 Request completion carries backend identity, elapsed time, optional status,
-and a success/neutral/failure classification. Outcome recording applies pool
-accounting once and forwards health-relevant feedback. Transport reports what
-happened on the wire; it does not directly own durable health transitions.
+and a success/neutral/failure classification. Outcome recording applies
+accounting once and forwards health-relevant feedback. The proxy path reports
+what happened on the wire; it does not independently own durable health state.
 
 Health, resolution, and membership are distinct. A backend may retain resolved
-addresses while unhealthy, or remain known while suppressed/removed from a
-pool. Operator views must not infer one state from another.
+addresses while unhealthy, or remain known while absent from active selector
+membership. Operator views must not infer one state from another.
 
 ## Runtime Generation Interaction
 
 A generation owns upstream definitions, endpoint maps, health-check
-definitions, pools, and the transport/lifecycle topology built from them.
+definitions, Pingora backend/selector state, and the HTTP/3 lifecycle topology.
 Activation publishes those pieces coherently. Process-scoped DNS cache and
 other deliberately carried services survive the swap.
 
 Old requests may finish with the old generation they already hold. New requests
-use the new generation's route, pool, transport, and lifecycle view. See
+use the new generation's route, selector, and lifecycle view. See
 [Runtime Generation and Configuration Lifecycle](/docs/architecture/runtime-generation)
 for the swap contract.
 
@@ -129,10 +123,10 @@ for the swap contract.
   HTTP/1.1 for cleartext HTTP backends.
 - The backend `protocol` setting and address scheme control the HTTP version
   and TLS independently.
-- Routing selects an upstream; load balancing selects a backend; transport
-  realizes that backend's normalized protocol.
+- Routing selects an upstream; Pingora selects an H1/H2 backend and performs
+  the exchange; HTTP/3 uses its separate transport path.
 - DNS failure does not discard the last usable address set.
-- Client rotation and DNS refresh have separate outcomes.
+- DNS resolution and Pingora discovery publication have separate outcomes.
 - Request paths emit feedback; lifecycle owns durable backend-state changes.
 - Control API views consume canonical lifecycle snapshots rather than joining
   listener-local stores ad hoc.

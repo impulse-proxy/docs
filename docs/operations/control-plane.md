@@ -214,8 +214,13 @@ This lets operators move from:
 
 without changing vocabulary.
 
-The dashboard identifiers are compatibility metadata. Impulse v0.7.0 does not
-ship the referenced dashboard files.
+The `retries_hedges` dashboard identifier and hedge-focused description in the
+runtime snapshot are stale. The source checkout still ships a retry/hedge
+Grafana dashboard and Prometheus recording and alert rules that query removed
+hedge series. These artifacts need source cleanup; they do not indicate that
+the metrics are emitted. See
+[Observability Operations](/docs/operations/observability) for the other known
+stale dashboard/rule references.
 
 ## Authentication and Access Model
 

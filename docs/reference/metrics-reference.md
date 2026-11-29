@@ -186,6 +186,9 @@ Retry-attempt reasons are `timeout`, `transport`, and `pool`.
 | Metric | Type | Labels | Unit | Meaning |
 | --- | --- | --- | --- | --- |
 | `impulse_downstream_tls_handshake_success_total` | counter | — | handshakes | Successful downstream TLS handshakes across listeners. |
+| `impulse_downstream_tls_handshake_full_total` | counter | — | handshakes | Successful full downstream TLS handshakes. |
+| `impulse_downstream_tls_handshake_resumed_total` | counter | — | handshakes | Successful resumed downstream TLS handshakes. |
+| `impulse_downstream_tls_resumption_ratio` | gauge | — | ratio | Fraction of successful downstream TLS handshakes resumed. |
 | `impulse_downstream_tls_handshake_failure_total` | counter | `listener`, `reason` | handshakes | Failed downstream TLS handshakes by listener and classified reason. |
 | `impulse_downstream_tls_certificate_selection_total` | counter | `listener`, `selection` | handshakes | Server-certificate selection results. |
 | `impulse_downstream_tls_alpn_total` | counter | `listener`, `protocol` | handshakes | Negotiated ALPN protocols. |
@@ -212,6 +215,78 @@ Certificate selection is `exact_sni`, `default_only`, `fallback_no_sni`, or
 `client_certificate_expired`. There is no separate
 `impulse_upstream_mtls_handshake_failure_total`; upstream mTLS failures use
 `impulse_upstream_tls_failure_total`.
+
+## Pingora, Connection Reuse, and HTTP/2 Capacity
+
+These families report the HTTP/1.1 and HTTP/2 proxy path implemented through
+Pingora. They are process-wide unless a label is shown.
+
+| Metric | Type | Labels | Unit | Meaning |
+| --- | --- | --- | --- | --- |
+| `impulse_downstream_connections_accepted_total` | counter | — | connections | Accepted downstream connections. |
+| `impulse_downstream_connections_reused_total` | counter | — | reuse events | Downstream connection reuse events. |
+| `impulse_downstream_connections_closed_total` | counter | — | connections | Closed downstream connections. |
+| `impulse_downstream_connection_reuse_ratio` | gauge | — | ratio | Fraction of downstream requests served on reused connections. |
+| `impulse_upstream_connections_created_total` | counter | — | connections | Upstream connections created by Pingora. |
+| `impulse_upstream_connections_reused_total` | counter | — | reuse events | Upstream connections reused by Pingora. |
+| `impulse_upstream_connections_rejected_total` | counter | — | attempts | Upstream connection attempts rejected by Pingora. |
+| `impulse_upstream_connections_closed_total` | counter | — | connections | Upstream connections closed after Pingora proxy errors. |
+| `impulse_upstream_connection_reuse_ratio` | gauge | — | ratio | Fraction of upstream requests served on reused connections. |
+| `impulse_upstream_tls_handshake_full_total` | counter | — | handshakes | Successful full upstream TLS handshakes observed by Pingora. |
+| `impulse_upstream_tls_handshake_resumed_total` | counter | — | handshakes | Successful resumed upstream TLS handshakes observed by Pingora. |
+| `impulse_upstream_tls_resumption_ratio` | gauge | — | ratio | Fraction of observed upstream TLS handshakes resumed. |
+| `impulse_h2_connections_created_total` | counter | — | connections | HTTP/2 upstream connections created. |
+| `impulse_h2_streams_reused_total` | counter | — | streams | Streams opened on reused HTTP/2 upstream connections. |
+| `impulse_http2_session_reuse_ratio` | gauge | — | ratio | Fraction of HTTP/2 upstream streams opened on reused sessions. |
+| `impulse_h2_capacity_saturation_total` | counter | — | signals | HTTP/2 upstream `REFUSED_STREAM` capacity signals. |
+| `impulse_pingora_pool_saturation_total` | counter | — | events | Times Pingora opened an HTTP/2 connection because existing sessions had no usable stream capacity. |
+| `impulse_pingora_h2_stream_capacity` | gauge | — | streams | Available stream slots on the most recently selected Pingora HTTP/2 session. |
+| `impulse_h2_stream_resets_total` | counter | — | resets | HTTP/2 upstream stream reset errors. |
+| `impulse_h2_goaway_total` | counter | — | events | HTTP/2 upstream `GOAWAY` errors. |
+
+## Pingora Backend Selection and Discovery
+
+| Metric | Type | Labels | Unit | Meaning |
+| --- | --- | --- | --- | --- |
+| `impulse_pingora_lb_selector_generation` | gauge | — | generation | Current Pingora selector runtime generation. |
+| `impulse_pingora_lb_selector_rebuilds_total` | counter | — | rebuilds | Pingora selector instances rebuilt. |
+| `impulse_pingora_lb_selector_failures_total` | counter | — | failures | Pingora selector rebuild and selection failures. |
+| `impulse_pingora_lb_selections_total` | counter | — | selections | Backends selected by Pingora load balancing. |
+| `impulse_pingora_discovery_refresh_total` | counter | `outcome` | refreshes | Pingora discovery refresh outcomes. |
+| `impulse_pingora_discovery_membership_generation` | gauge | `upstream` | generation | Current Pingora discovery membership generation. |
+| `impulse_pingora_discovery_rebuild_duration_seconds` | gauge | `upstream` | seconds | Duration of the latest Pingora selector rebuild. |
+
+Pingora uses its backend and selector state for H1/H2 selection and readiness.
+These process-wide counters do not identify a particular backend. Use the
+runtime inventory and bounded logs for backend-level detail.
+
+## Plugin, Cache, and Compression Metrics
+
+| Metric | Type | Labels | Unit | Meaning |
+| --- | --- | --- | --- | --- |
+| `impulse_plugin_executions_total` | counter | `kind`, `phase`, `outcome` | executions | Compiled plugin executions by fixed kind, phase, and outcome. |
+| `impulse_plugin_activations_total` | counter | `outcome` | activations | Compiled plugin generation activations by outcome. |
+| `impulse_active_plugins` | gauge | `kind` | instances | Active compiled plugin instances by fixed kind. |
+| `impulse_plugin_async_duration_seconds_total` | counter | `kind` | seconds | Total time spent executing asynchronous plugins by kind. |
+| `impulse_plugin_async_duration_samples_total` | counter | `kind` | executions | Timed asynchronous plugin executions by kind. |
+| `impulse_response_cache_outcomes_total` | counter | `outcome` | events | Response cache events by bounded outcome. |
+| `impulse_response_compression_outcomes_total` | counter | `outcome` | decisions | Response compression decisions by bounded outcome. |
+| `impulse_response_compression_input_bytes_total` | counter | — | bytes | Uncompressed response bytes processed by gzip compression. |
+| `impulse_response_compression_output_bytes_total` | counter | — | bytes | Compressed response bytes produced by gzip compression. |
+
+Asynchronous plugin duration metrics are available only when
+`observability.metrics.detailed_plugin_timing` is enabled; the default is
+`false`. Execution, activation, and active-instance metrics do not require that
+timing option.
+
+## Per-Worker Backend Errors
+
+| Metric | Type | Labels | Unit | Meaning |
+| --- | --- | --- | --- | --- |
+| `impulse_worker_backend_timeouts` | counter | `worker` | events | Backend timeouts attributed to each worker thread. |
+| `impulse_worker_backend_errors` | counter | `worker` | events | Backend errors attributed to each worker thread. |
+
+`worker` uses the process-local form `worker-<zero-based-index>`.
 
 ## Secrets and Certificate Reloads
 

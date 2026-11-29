@@ -270,11 +270,11 @@ sends a request to a backend currently marked unavailable.
 
 When DNS refresh is enabled:
 
-- a successful non-empty result publishes new generation-owned membership
+- a successful non-empty result publishes updated Pingora discovery membership
 - a failed, timed-out, or empty lookup retains the last-known-good membership
 - results from retired runtime generations are ignored
-- selector rebuild or backend-client rotation failure retains the usable view
-  and is reported independently from DNS success
+- selector rebuild or discovery-publication failure retains the last usable
+  view and is reported independently from DNS resolution success
 
 If no eligible backend remains, the request fails instead of bypassing health
 state. During an incident, compare active and passive health, DNS refresh,
@@ -296,7 +296,9 @@ Use the Control API for current state and metrics for trends:
 - `GET /admin/runtime/history` reports retained generations and rollback
   eligibility.
 - the configured metrics endpoint exports request, connection, admission,
-  backend, DNS, TLS, plugin, activation, drain, and process signals.
+  backend and Pingora selector, DNS state, TLS, plugin, activation, drain, and
+  runtime signals. It does not expose process CPU, memory, or open-FD values;
+  collect those from the host or container runtime.
 
 At minimum, alert on readiness loss, request failure and latency, absence of
 eligible backends, DNS staleness, TLS expiry or reload failure, activation

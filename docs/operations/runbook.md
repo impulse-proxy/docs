@@ -202,7 +202,7 @@ precedence but does not, or if workers appear to use different generations.
 
 - The backend process, network path, health endpoint, or dependency is unavailable.
 - Health-check path, port, timeout, TLS mode, or backend protocol is wrong.
-- DNS resolution or client rotation produced no usable member.
+- DNS resolution or Pingora discovery publication left no usable member.
 - Every backend is unhealthy, suppressed, or rejected by an open circuit.
 
 ### Read-only diagnostic checks
@@ -210,7 +210,8 @@ precedence but does not, or if workers appear to use different generations.
 - Inspect backend inventory and health in `GET /admin/runtime`.
 - Query `impulse_health_checks_total`, health successes/failures, `impulse_health_failures_total`, backend errors/timeouts, and backend request outcomes.
 - From the Impulse network boundary, check the configured health endpoint and, for TLS, the expected hostname and trust chain.
-- Correlate failures with DNS, rotation, circuit-breaker, deploy, and latency signals.
+- Correlate failures with DNS resolution, selector/discovery, circuit-breaker,
+  deploy, and latency signals.
 
 ### Safe remediation
 
@@ -383,7 +384,9 @@ or runtime history and the active snapshot disagree.
 - Inspect the backend inventory and the `impulse_backend_dns_last_refresh_success_seconds` and `impulse_backend_dns_resolved_addresses` gauges, when available.
 - Compare the runtime backend inventory with `getent ahosts <name>` or an approved DNS query from the same host/network namespace.
 - Correlate DNS state with backend health, request outcomes, and DNS-resolution warnings in the service logs.
-- A failed or empty refresh preserves the last usable address set; the current metrics do not expose refresh failures or client-rotation outcomes.
+- A failed or empty refresh preserves the last usable address set; current
+  metrics expose DNS last-success and resolved-address state, not refresh
+  failures or discovery-publication outcomes.
 
 ### Safe remediation
 

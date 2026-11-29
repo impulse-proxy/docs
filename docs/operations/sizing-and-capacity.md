@@ -100,6 +100,13 @@ before deciding which layer needs capacity.
 each UDP worker socket. More of any of these consumes threads and scheduling
 capacity; none guarantees higher throughput.
 
+When unset, `worker_threads` is detected from CPUs available to the data plane
+(including affinity and Linux cgroup CPU quota). Pingora's H1/H2 server thread
+count follows this value. Pingora's per-backend keep-alive pool limit is split
+across those workers and bounded by the process file-descriptor limit. Account
+for both downstream and upstream TCP/TLS sockets when sizing `LimitNOFILE`;
+the effective pool may be smaller than its configured idle connection limit.
+
 Choose a baseline that leaves CPU for the kernel, control plane, TLS, metrics,
 logging/tracing, and co-located agents. Do not assume one worker per logical CPU
 is optimal. Then vary one topology setting at a time.
@@ -142,6 +149,14 @@ Use `impulse_connection_cap_rejects`,
 `reason` distinguishes connection, global/upstream/backend inflight, route,
 adaptive-admission, brownout, circuit, and buffer pressure. A rising 503 rate
 alone is not evidence that a particular limit should be raised.
+
+HTTP/3 connection-admission buckets are per data-plane worker by default, so
+with `N` workers the aggregate configured rate and burst can reach `N` times
+the per-worker values. Set
+`performance.connection_rate_limit_exact_global: true` for one shared exact
+bucket. This multiplication applies to HTTP/3 Initial packets; HTTP/1.1 and
+HTTP/2 admission is unaffected. Scoped request-rate rules keep their shared
+per-rule budgets.
 
 Before increasing concurrency, verify that CPU and memory retain headroom,
 backend latency does not collapse, timeouts and passive health failures stay

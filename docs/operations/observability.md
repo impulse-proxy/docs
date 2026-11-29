@@ -48,6 +48,19 @@ The [Metrics Reference](/docs/reference/metrics-reference) is authoritative for
 series names and label values. Build deployment-specific dashboards and alerts
 from those emitted metrics.
 
+Asynchronous plugin duration series are emitted only when
+`observability.metrics.detailed_plugin_timing` is enabled; it defaults to
+`false`. Plugin execution counts and active compiled-plugin counts remain
+available without detailed timing.
+
+There are known stale observability artifacts in the source checkout: the
+runtime snapshot still advertises a `retries_hedges` dashboard, and the shipped
+retry/hedge Grafana dashboard plus Prometheus recording and alert rules still
+reference removed hedge series. The control-plane Grafana dashboard also
+references a removed watchdog restart-hook series. These artifacts are not
+current metric support; use this reference and the live `/metrics` registry
+when building queries.
+
 ## Label Cardinality
 
 Stable dashboard and alert dimensions include:
