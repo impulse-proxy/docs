@@ -28,6 +28,10 @@ change gets a diff, generation number, and rollback semantics.
 
 Prefer file-backed secret references over plaintext values for anything sensitive:
 
+The following is a configuration fragment for an existing upstream. Merge the
+TLS fields into an `upstream.<name>` entry that already has its required route
+and backend list.
+
 ```yaml
 secrets:
   default_provider: local_filesystem

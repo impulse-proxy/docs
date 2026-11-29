@@ -105,6 +105,9 @@ or `secret_ref`, and configuring either secret requires `HS256` in
 in the allowlist. `alg: none` and algorithms outside the three listed above
 are rejected.
 
+The static-key and JWKS YAML blocks below show the `auth` object for an
+upstream. Place that object under `upstream.<name>` in a complete config.
+
 ### Symmetric-Key Example
 
 ```yaml
@@ -236,6 +239,9 @@ client and is not a member of the upstream backend pool.
 
 ### Generic HTTP Authorization
 
+The following HTTP and OIDC blocks show an upstream `auth` object. Place it
+under `upstream.<name>` in a complete config.
+
 ```yaml
 auth:
   external_auth:
@@ -356,7 +362,8 @@ providers, or multiple providers and no default, the built-in unrestricted
 filesystem resolver is used. Provider names do not appear in reference syntax;
 there is one effective file-provider policy.
 
-Reference objects have one field:
+Reference objects have one field. This is a field fragment to place under the
+matching `*_ref` key, such as `upstream.<name>.auth.jwt.secret_ref`:
 
 ```yaml
 secret_ref:

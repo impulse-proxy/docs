@@ -82,7 +82,7 @@ performance:
 upstream:
   api:
     route:
-      path_prefix: "/"
+      path_prefix: "/api"
     load_balancing:
       type: consistent-hash
       key: "header:x-tenant-id"
