@@ -53,6 +53,23 @@ Exact behavior belongs in the focused references:
 - [Reload and Drain](/docs/operations/reload-and-drain)
 - [Production Deployment](/docs/deployment/production)
 
+## Upgrade to v0.7.6
+
+Before upgrading, remove the `resilience.hedging` block from every
+configuration, including blocks with `enabled: false`. Hedging was not
+implemented, and v0.7.6 removed the inactive configuration contract; because
+configuration rejects unknown fields, a leftover `hedging` key now prevents
+startup or activation. The six `impulse_hedge_*` metric families were also
+removed. Update any dashboards, recording rules, or alerts that query them.
+
+Some shipped observability artifacts still contain stale references:
+`GET /admin/runtime` advertises dashboard metadata named `retries_hedges`, and
+the retry/hedge Grafana dashboard, Prometheus recording rules, and alert rules
+still refer to removed hedge series. The control-plane Grafana dashboard also
+queries the removed watchdog restart-hook metric. These names and queries do
+not mean the features or metrics are supported; treat them as source cleanup
+follow-ups and update or remove those artifacts before relying on them.
+
 Release changes are recorded in the
 [repository changelog](https://github.com/impulse-proxy/impulse/blob/master/CHANGELOG.md)
 and [GitHub Releases](https://github.com/impulse-proxy/impulse/releases).

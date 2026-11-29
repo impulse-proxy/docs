@@ -17,7 +17,7 @@ flowchart LR
     preauth --> auth["External auth when configured"]
     auth --> postauth["Post-auth admission"]
     postauth --> build["Canonical request build"]
-    build --> execute["Transport execution, retry, hedge"]
+    build --> execute["Transport execution and retry"]
     execute --> normalize["Response normalization and guardrails"]
     normalize --> writeback["Protocol-specific writeback"]
     writeback --> outcome["Outcome and backend feedback"]
@@ -72,12 +72,11 @@ After admission, the canonical request builder applies:
 - HTTP/1.1 upgrade request shaping
 - the internal H1 and H2 request builders
 
-## 5. Dispatch, Retry, and Hedge
+## 5. Dispatch and Retry
 
 Per-attempt orchestration applies inflight permits, circuit state, retry
-budget, hedge eligibility, alternate selection, and request deadlines. Each
-attempt is handed to `UpstreamTransportPool` as a backend identity plus a
-canonical request.
+budget, alternate selection, and request deadlines. Each attempt is handed to
+`UpstreamTransportPool` as a backend identity plus a canonical request.
 
 The transport returns a canonical response or error. Shared classification maps
 that result to retryability, health feedback, and stable observability reasons.
@@ -100,8 +99,8 @@ The adapters then diverge only for writeback:
 Every terminal path—success, upstream failure, timeout, local rejection,
 overload, client disconnect, or response abort—must finalize through shared
 outcome semantics. The outcome layer owns route/backend metrics, pool request
-accounting, passive health feedback, retry/hedge telemetry, and canonical
-reason mapping.
+accounting, passive health feedback, retry telemetry, and canonical reason
+mapping.
 
 Adapters provide protocol-specific facts but must not independently redefine
 what the terminal result means.

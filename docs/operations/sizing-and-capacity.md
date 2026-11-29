@@ -24,7 +24,7 @@ Record these inputs before changing limits:
   size
 - HTTP/3, HTTP/2, and HTTP/1.1 traffic proportions
 - TLS handshake and mutual TLS (mTLS) volume
-- auth, quota, retry, hedge, tracing, and log policy enabled for the test
+- auth, quota, retry, tracing, and log policy enabled for the test
 - route/upstream/backend distribution and expected hot keys
 - drain duration and long-lived tunnel behavior
 
@@ -35,7 +35,7 @@ healthy backend. A limit protects a resource; it is not a throughput target.
 
 | Decision | Primary configuration | Impulse evidence | Host or infrastructure evidence |
 | --- | --- | --- | --- |
-| File-descriptor limit | systemd `LimitNOFILE` or host service limit | No direct FD metric; `impulse_active_connections` and `impulse_backend_connect_attempt_total` provide only workload context | Process open-FD count and FD limit; socket counts by state |
+| File-descriptor limit | systemd `LimitNOFILE` or host service limit | No direct FD metric; `impulse_active_connections` provides only workload context | Process open-FD count and FD limit; socket counts by state |
 | UDP socket buffers | `performance.udp_recv_buffer_bytes`, `performance.udp_send_buffer_bytes` | `impulse_ingress_packets_total`, `impulse_ingress_queue_bytes`, `impulse_ingress_queue_drops`, `impulse_ingress_queue_drop_bytes` | Effective socket sizes, kernel UDP receive/send errors, interface drops |
 | Worker and shard count | `performance.worker_threads`, `performance.packet_shards_per_worker`, `performance.reuseport`, `performance.pin_workers` | `impulse_worker_requests_total`, `impulse_worker_ingress_packets_total`, `impulse_worker_requests_failure`, `impulse_worker_ingress_queue_drops` | CPU utilization by thread/core, scheduler pressure, IRQ distribution |
 | Connection capacity | `performance.max_active_connections`, `performance.new_connections_per_sec`, `performance.new_connections_burst` | `impulse_active_connections`, `impulse_connection_cap_rejects`, `impulse_ingress_rate_limited_total` | TCP connection count, QUIC client concurrency, FD count, CPU, memory |

@@ -20,7 +20,6 @@ All `resilience` blocks are optional and reject unknown fields.
 | `quota` | object | No | object defaults | In-memory or Redis-backed contract enforcement. |
 | `protocol` | object | No | object defaults | Request-shape, 0-RTT, and CONNECT policy. |
 | `circuit_breaker` | object | No | object defaults | Per-backend failure isolation. |
-| `hedging` | object | No | object defaults | Delayed speculative request policy. |
 | `retry_budget` | object | No | object defaults | Global and per-upstream retry-amplification limits. |
 | `brownout` | object | No | object defaults | Pressure-triggered shedding for non-core upstreams. |
 | `watchdog` | object | No | object defaults | Worker-health monitoring and controlled restart command. |
@@ -61,24 +60,6 @@ the global allowance and the selected upstream's allowance must admit a retry.
 Each allowance is calculated as `floor(primary_count × ratio / 100) + 1`, so a
 new runtime has one initial retry slot. Counters are in memory and reset when
 the resilience runtime is rebuilt or the process restarts.
-
-## Hedging
-
-Hedging sends a speculative request to a different eligible backend if the
-primary remains incomplete after the configured delay.
-
-| **Field** | **Type** | **Required** | **Default** | **Meaning** |
-| --------- | -------- | ------------ | ----------- | ----------- |
-| `hedging.enabled` | boolean | No | `false` | Enables hedging. |
-| `hedging.delay_ms` | integer | No | `100` | Delay before the speculative attempt; must be greater than zero when enabled. |
-| `hedging.safe_methods` | array of strings | No | `["GET", "HEAD"]` | Case-insensitive methods eligible for hedging. |
-| `hedging.route_allowlist` | array of strings | No | `[]` | Upstream pool names eligible for hedging; empty means every upstream. |
-
-A hedge also requires a bodyless non-tunnel request, an alternate healthy
-backend, and retry-budget capacity. Brownout suppresses hedging while active.
-After the delay, the first successful response wins; if one attempt fails, the
-other may still complete. Hedging consumes retry budget because it adds a
-second upstream attempt.
 
 ## Circuit Breakers
 
@@ -364,7 +345,6 @@ backend-retry policy.
 | `watchdog.drain_grace_ms` | integer | No | `8000` | Drain grace before restart command. |
 | `watchdog.restart_cooldown_ms` | integer | No | `120000` | Minimum time between restart commands. |
 | `watchdog.restart_command` | array of strings | No | `[]` | Executable followed by arguments; no shell evaluation. |
-| `watchdog.restart_hook` | string or `null` | No | `null` | Deprecated; any configured value is rejected. |
 
 All watchdog durations, sample counts, and consecutive-window counts must be
 greater than zero. Percentage fields must be at most 100. A non-empty

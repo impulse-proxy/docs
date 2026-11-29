@@ -233,15 +233,6 @@ These apply when a backend provides a `health_check` object and omits individual
 | `resilience.circuit_breaker.open_ms` | `30000` | Open interval in ms |
 | `resilience.circuit_breaker.half_open_max_probes` | `1` | Probe requests allowed while half-open |
 
-### Hedging
-
-| Field | Default | Notes |
-| --- | --- | --- |
-| `resilience.hedging.enabled` | `false` | Hedging off by default |
-| `resilience.hedging.delay_ms` | `100` | Delay before hedge attempt |
-| `resilience.hedging.safe_methods` | `["GET", "HEAD"]` | Hedge-safe methods |
-| `resilience.hedging.route_allowlist` | `[]` | No route allowlist restrictions by default |
-
 ### Retry Budget
 
 | Field | Default | Notes |
@@ -291,7 +282,6 @@ These apply when a backend provides a `health_check` object and omits individual
 | `resilience.watchdog.drain_grace_ms` | `8000` | Drain grace before restart |
 | `resilience.watchdog.restart_cooldown_ms` | `120000` | Restart cooldown |
 | `resilience.watchdog.restart_command` | `[]` | No structured restart command by default |
-| `resilience.watchdog.restart_hook` | `null` | Deprecated legacy hook absent by default |
 
 ## Observability Defaults
 

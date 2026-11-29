@@ -42,7 +42,7 @@ Transport owns:
 - mapping protocol/pool failures into transport-facing errors
 - HTTP/1.1 upgrade execution for a compatible Pingora tunnel
 
-Edge retains request deadlines, admission, circuit/retry/hedge decisions,
+Edge retains request deadlines, admission, circuit and retry decisions,
 alternate backend selection, body streaming guardrails, downstream writeback,
 and terminal outcome meaning.
 

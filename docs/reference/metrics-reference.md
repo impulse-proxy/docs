@@ -170,19 +170,13 @@ degraded local-fallback modes.
 | `impulse_request_buffer_limit_rejects` | counter | — | requests | Requests rejected by request-buffer byte caps. |
 | `impulse_response_prebuffer_limit_rejects` | counter | — | responses | Unknown-length upstream responses rejected by the prebuffer cap. |
 
-## Retries and Hedging
+## Retries
 
 | Metric | Type | Labels | Unit | Meaning |
 | --- | --- | --- | --- | --- |
 | `impulse_retries_total` | counter | — | attempts | Retry attempts across all routes. |
 | `impulse_retry_denied_total` | counter | `reason` | attempts | Retry attempts blocked by policy or available request state. |
 | `impulse_retry_attempts_total` | counter | `reason` | attempts | Retries started for the classified prior error. |
-| `impulse_hedge_triggered_total` | counter | — | attempts | Hedge attempts started. |
-| `impulse_hedge_won_total` | counter | — | requests | Requests for which the hedge response arrived first. |
-| `impulse_hedge_wasted_total` | counter | — | attempts | Hedge attempts that did not win. |
-| `impulse_hedge_primary_won_after_trigger_total` | counter | — | requests | Hedged requests for which the primary still won. |
-| `impulse_hedge_primary_late_ms_total` | counter | — | milliseconds | Sum of primary lateness after hedge trigger. |
-| `impulse_hedge_primary_late_samples_total` | counter | — | observations | Lateness observations contributing to the aggregate. |
 
 Retry-denial reasons are `budget`, `no_bodyless`, and `no_alternate`.
 Retry-attempt reasons are `timeout`, `transport`, and `pool`.
@@ -234,25 +228,16 @@ resolution uses `reason="resolved"`; certificate reloads use
 `cert_reload_applied` or `cert_reload_failed`. Upstream secret reload reasons
 also use runtime activation and upstream-mTLS material reason slugs.
 
-## Backend DNS, Connections, and Client Rotation
+## Backend DNS State
 
 | Metric | Type | Labels | Unit | Meaning |
 | --- | --- | --- | --- | --- |
-| `impulse_backend_dns_refresh_success_total` | counter | — | refreshes | Successful backend DNS refreshes across all backends. |
-| `impulse_backend_dns_refresh_failure_total` | counter | — | refreshes | Failed backend DNS refreshes across all backends. |
-| `impulse_backend_dns_address_set_changes_total` | counter | — | refreshes | Successful refreshes that changed the resolved address set. |
-| `impulse_backend_client_rotations_total` | counter | — | rotations | Successful backend-client rotations caused by DNS address-set changes. |
-| `impulse_backend_client_rotation_failures_total` | counter | — | rotations | Failed rotations after DNS changes; stale pooled connections may remain. |
 | `impulse_backend_dns_last_refresh_success_seconds` | gauge | `backend` | Unix seconds | Last successful DNS refresh for the backend identity. |
 | `impulse_backend_dns_resolved_addresses` | gauge | `backend` | addresses | Current resolved-address count retained for the backend. |
-| `impulse_backend_client_rotations` | counter | `backend` | rotations | Successful DNS-triggered client rotations by backend. |
-| `impulse_backend_connect_attempt_total` | counter | `backend`, `hostname`, `resolved_addr` | attempts | Observed upstream socket connection attempts to resolved addresses. |
 
-The five unlabeled families are process-wide aggregates. The similarly named
-`impulse_backend_client_rotations{backend=...}` family is the per-backend
-breakdown. Connect-attempt cardinality is capped at 512 distinct keys; after
-the cap, new hostname/address combinations use `hostname="__over_cap__"` and
-`resolved_addr="__over_cap__"` for each backend.
+Use the backend inventory and these per-backend gauges to inspect the last
+successful DNS refresh and the number of retained addresses. The current
+metrics do not report DNS refresh outcomes or client-rotation attempts.
 
 ## JWT and JWKS
 
@@ -288,7 +273,6 @@ label. State values are `never_fetched`, `fresh`, `stale`,
 | `impulse_control_api_audit_event_drops` | counter | — | events | Administrative audit records dropped before persistence. |
 | `impulse_control_api_audit_write_failures` | counter | — | failures | Audit-sink open or write failures. |
 | `impulse_watchdog_restart_requests` | counter | — | requests | Restart requests made by the watchdog. |
-| `impulse_watchdog_restart_hooks` | counter | — | executions | Watchdog restart commands executed. |
 | `impulse_watchdog_degraded_windows` | counter | — | windows | Watchdog evaluation windows classified as degraded. |
 | `impulse_runtime_panics` | counter | — | panics | Runtime task panics observed. |
 
@@ -299,15 +283,13 @@ otherwise it is `failure`. Rejection and failure reasons are `invalid_config`,
 
 ## Compatibility and Deprecation Status
 
-No emitted v0.7.0 metric family is marked deprecated in the current source.
 These compatibility surfaces are intentionally retained:
 
 - unlabeled `impulse_requests_total`, `impulse_requests_success`, and
   `impulse_requests_failure` alongside the labeled upstream, backend, route,
   and worker families
 - coarse `outcome` label values on request-result families
-- process-wide backend DNS and rotation counters alongside per-backend state
-  and rotation families
+- backend DNS last-success and resolved-address gauges keyed by backend
 
 Do not infer a missing family from a related feature name. In particular,
 upstream mTLS failures are part of `impulse_upstream_tls_failure_total`, not a
