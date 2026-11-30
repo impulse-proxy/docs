@@ -1,27 +1,29 @@
 # Installation
 
 This page answers one question: **how do I install Impulse correctly on a
-host?** Use the Debian package when one is available for your release and
-architecture; build from source when you need a development binary or no
-package matches the host.
+host?** Build the Debian package from a reviewed source tag for Linux
+deployment; build the binary directly when you need a development installation.
 
-Impulse v0.7.0 supports Linux as its production runtime. macOS is suitable for
-local development; Windows is not a supported runtime platform. Use an
-unprivileged service account and a port above `1024`, or grant only
+The repository's production packaging targets Linux, and CI runs on Ubuntu.
+The checkout does not define a support contract for other operating systems.
+Use an unprivileged service account and a port above `1024`, or grant only
 `CAP_NET_BIND_SERVICE` when binding a privileged port.
 
-## Install a Release Package
+## Build and Install a Debian Package
 
-Download the package for your version and architecture from
-[GitHub Releases](https://github.com/impulse-proxy/impulse/releases). Package
-filenames are versioned rather than fixed:
+The repository includes a Debian package builder for `amd64` and `arm64`. The
+checkout has no release-publication workflow, so public `.deb` availability is
+unresolved. Build the package from a v0.7.6 source checkout:
 
-```text
-impulse_<version>_amd64.deb
-impulse_<version>_arm64.deb
+```bash
+./packaging/deb/make-deb.sh --version 0.7.6 --arch amd64 --no-start
 ```
 
-Install the downloaded file:
+The output is named `impulse_<version>_<architecture>.deb`; for example,
+`impulse_0.7.6_amd64.deb`. Set `--arch arm64` to produce the arm64 package.
+The package script builds the binary unless `--skip-build` is supplied.
+
+Install the generated file:
 
 ```bash
 sudo dpkg -i "impulse_<version>_<architecture>.deb"
@@ -82,7 +84,7 @@ brew install cmake ninja pkg-config rust
 Clone and build once:
 
 ```bash
-git clone https://github.com/impulse-proxy/impulse.git
+git clone --branch v0.7.6 --depth 1 https://github.com/impulse-proxy/impulse.git
 cd impulse
 cargo build --release --locked -p impulse --bin impulse
 ```

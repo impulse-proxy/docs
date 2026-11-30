@@ -33,19 +33,33 @@ Start with four questions, then narrow the investigation by subsystem.
 | --- | --- | --- | --- |
 | Traffic | Request rate by upstream, status class, and outcome | A fleet-wide change suggests ingress or shared policy; concentration identifies an upstream or backend | [Request results](/docs/reference/metrics-reference#upstream-and-backend-request-results) |
 | Errors | Server failures, timeouts, overload shedding, rate limiting, auth denial, and quota decisions | Keep transport failure, self-protection, and contract enforcement separate | [Request totals and authentication](/docs/reference/metrics-reference#request-totals-and-authentication), [overload](/docs/reference/metrics-reference#overload-and-admission), and [quota](/docs/reference/metrics-reference#quota) |
-| Latency | Service percentiles, per-upstream latency, and route samples | Read tail growth with timeout, retry, hedge, and backend pressure; low error rate does not make rising tails healthy | [Latency histogram and outcomes](/docs/reference/metrics-reference#upstream-and-backend-request-results) and [route metrics](/docs/reference/metrics-reference#route-metrics) |
+| Latency | Service percentiles, per-upstream latency, and route samples | Read tail growth with timeout, retry, and backend pressure; low error rate does not make rising tails healthy | [Latency histogram and outcomes](/docs/reference/metrics-reference#upstream-and-backend-request-results) and [route metrics](/docs/reference/metrics-reference#route-metrics) |
 | Saturation | Active connections, ingress queues, buffering, inflight admission, and connection caps | Queue growth without drops is an early warning; drops and cap rejects show active saturation | [Connections and ingress](/docs/reference/metrics-reference#connections-and-ingress) and [buffer pressure](/docs/reference/metrics-reference#buffer-and-body-pressure) |
 
 Always add supporting views for:
 
-- backend health, DNS refresh, resolved-address count, and client rotation
-- retries and hedges, including denied or wasted attempts
+- backend health, DNS last-success and resolved-address gauges, and runtime
+  backend inventory; use logs for DNS refresh and client-rotation failures
+- retries, including denied attempts
 - downstream and upstream TLS, certificate expiry, and reload outcomes
 - runtime activation, rollback, watchdog, audit, and Control API pressure
 
 The [Metrics Reference](/docs/reference/metrics-reference) is authoritative for
 series names and label values. Build deployment-specific dashboards and alerts
 from those emitted metrics.
+
+Asynchronous plugin duration series are emitted only when
+`observability.metrics.detailed_plugin_timing` is enabled; it defaults to
+`false`. Plugin execution counts and active compiled-plugin counts remain
+available without detailed timing.
+
+There are known stale observability artifacts in the source checkout: the
+runtime snapshot still advertises a `retries_hedges` dashboard, and the shipped
+retry/hedge Grafana dashboard plus Prometheus recording and alert rules still
+reference removed hedge series. The control-plane Grafana dashboard also
+references a removed watchdog restart-hook series. These artifacts are not
+current metric support; use this reference and the live `/metrics` registry
+when building queries.
 
 ## Label Cardinality
 
@@ -89,7 +103,7 @@ Use this sequence:
 6. Use logs or traces for request-level detail, carrying forward the same
    canonical identities and reason value.
 
-For Impulse v0.7.0, the runtime snapshot reports observability contract version
+For Impulse v0.7.6, the runtime snapshot reports observability contract version
 `v1` and audit schema version `v1`. Treat a version change as a compatibility
 event for metrics consumers, runbooks, and audit consumers.
 
@@ -107,7 +121,7 @@ metrics; request- and event-specific IDs are diagnostic fields.
 2. Separate upstream responses from timeout, transport, overload, and policy
    outcomes.
 3. If timeouts dominate, inspect backend health, DNS lifecycle, retries, and
-   hedges together.
+   retries together.
 4. If self-protection dominates, inspect the exact overload reason and current
    admission state before adding capacity or changing policy.
 5. Check runtime history for a generation change at the start of the event.
@@ -130,17 +144,18 @@ runtime state before changing limits.
 ### Backend or DNS Instability
 
 Compare active health checks with passive request failures. Healthy probes with
-rising request timeouts can indicate workload-specific latency, saturation, or
-stale pooled connections. DNS refresh failures, address-set changes, and client
-rotation failures together indicate lifecycle churn; inspect resolved addresses
-and last-success state in the runtime snapshot.
+rising request timeouts can indicate workload-specific latency or saturation.
+For DNS state, inspect the backend inventory and per-backend last-success and
+resolved-address gauges, then compare them with DNS answers from the same host
+or network namespace. DNS refresh outcome and client-rotation metrics are not
+currently emitted; use service logs to investigate refresh failures.
 
-### Retry or Hedge Growth
+### Retry Growth
 
-Retry and hedge activity is not success by itself. Read it with latency,
-timeouts, backend errors, and saturation. High hedge waste or sustained retry
-growth means duplicate work may be increasing backend pressure even if some
-requests still complete successfully.
+Retry activity is not success by itself. Read it with latency, timeouts,
+backend errors, and saturation. Sustained retry growth means additional
+upstream attempts may be increasing backend pressure even if some requests
+still complete successfully.
 
 ### TLS or Certificate Incident
 

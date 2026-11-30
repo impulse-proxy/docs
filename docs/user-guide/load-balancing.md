@@ -36,11 +36,14 @@ runtime-signal requirement.
 
 The complete request-key source list and weight matrix are in
 [Routing and Upstreams](/docs/configuration/routing-and-upstreams).
+Each backend also selects its upstream HTTP version with `protocol` (`auto`,
+`http1`, or `http2`); this is independent of the downstream protocol and the
+backend address's TLS scheme.
 
 ## Configuration Shape
 
 Each upstream owns its strategy. Omitting `load_balancing` selects
-`round-robin`; the top-level `load_balancing` field is not a v0.7.0 fallback.
+`round-robin`; the top-level `load_balancing` field is not a v0.7.6 fallback.
 
 ```yaml
 load_balancing:

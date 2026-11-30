@@ -6,10 +6,12 @@ incremental replacement pattern.
 
 ## Before You Start
 
-Impulse terminates HTTP/3 and sends requests to HTTP/2 (`https://`) or
-HTTP/1.1 (`http://`) backends. It supports named upstream pools, host and path
-routing, health checks, scoped rate limits, and request authentication. Review
-[Feature and Limitation Matrix](/docs/reference/status-and-limitations) before
+Impulse supports named upstream pools, host and path routing, health checks,
+scoped rate limits, and request authentication. Set each backend's `protocol`
+to `auto` (the default), `http1`, or `http2`; `auto` negotiates HTTP/2 or
+HTTP/1.1 through ALPN for TLS backends and uses HTTP/1.1 for cleartext HTTP.
+The backend address scheme controls TLS independently from the HTTP version.
+Review the [Feature and Limitation Matrix](/docs/reference/status-and-limitations) before
 migrating workloads that depend on transformation filters, a service-mesh
 control plane, or a web application firewall (WAF).
 
@@ -191,7 +193,7 @@ fallback only after it receives no traffic.
 | `proxy_next_upstream error timeout http_502` | No one-to-one directive. Configure retry policy under `resilience`; configure backend readiness separately with `health_check`. |
 | `least_conn` | `load_balancing: { type: least-connections }` inside the upstream pool |
 | `ip_hash` | No implicit client-IP equivalent. Use `consistent-hash` with an explicit stable key such as `header:x-client-id` when the application supplies one. |
-| `keepalive 32` | No one-to-one count. Pingora owns upstream pooling; use the documented HTTP/2 pool limits and idle timeout when tuning is required. |
+| `keepalive 32` | No one-to-one count. Pingora owns H1/H2 upstream pooling; use the documented per-backend idle connection limit and timeout when tuning is required. |
 | `ssl_certificate /path/cert.pem` | `listen.tls.cert: /path/cert.pem` under the relevant listener |
 | `ssl_certificate_key /path/key.pem` | `listen.tls.key: /path/key.pem` under the relevant listener |
 

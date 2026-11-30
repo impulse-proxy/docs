@@ -31,7 +31,12 @@ upstream:
     backends:
       - id: "app-1"
         address: "https://app.internal.example:8443"
+        protocol: auto
 ```
+
+Backend `protocol` defaults to `auto`: TLS backends negotiate HTTP/2 or
+HTTP/1.1; explicit `http1` or `http2` values select a version. The address
+scheme independently controls upstream TLS.
 
 Use `listeners` for multiple binds, `listen.tls.certificates` for exact-SNI
 identities, and `listen.tls.client_auth` for downstream mutual TLS. Backend
@@ -65,8 +70,9 @@ Field reference: [Routing and Upstreams](/docs/configuration/routing-and-upstrea
 
 ## Load Balancing, Discovery, and Health Checks
 
-Load balancing is configured per upstream. DNS refresh is process-wide, while
-health checks belong to individual backends.
+Load balancing is configured per upstream. Backend HTTP protocol is selected
+per backend, independently of the downstream protocol. DNS refresh is
+process-wide, while health checks belong to individual backends.
 
 ```yaml
 performance:
@@ -76,7 +82,7 @@ performance:
 upstream:
   api:
     route:
-      path_prefix: "/"
+      path_prefix: "/api"
     load_balancing:
       type: consistent-hash
       key: "header:x-tenant-id"

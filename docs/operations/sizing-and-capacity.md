@@ -24,7 +24,7 @@ Record these inputs before changing limits:
   size
 - HTTP/3, HTTP/2, and HTTP/1.1 traffic proportions
 - TLS handshake and mutual TLS (mTLS) volume
-- auth, quota, retry, hedge, tracing, and log policy enabled for the test
+- auth, quota, retry, tracing, and log policy enabled for the test
 - route/upstream/backend distribution and expected hot keys
 - drain duration and long-lived tunnel behavior
 
@@ -35,7 +35,7 @@ healthy backend. A limit protects a resource; it is not a throughput target.
 
 | Decision | Primary configuration | Impulse evidence | Host or infrastructure evidence |
 | --- | --- | --- | --- |
-| File-descriptor limit | systemd `LimitNOFILE` or host service limit | No direct FD metric; `impulse_active_connections` and `impulse_backend_connect_attempt_total` provide only workload context | Process open-FD count and FD limit; socket counts by state |
+| File-descriptor limit | systemd `LimitNOFILE` or host service limit | No direct FD metric; `impulse_active_connections` provides only workload context | Process open-FD count and FD limit; socket counts by state |
 | UDP socket buffers | `performance.udp_recv_buffer_bytes`, `performance.udp_send_buffer_bytes` | `impulse_ingress_packets_total`, `impulse_ingress_queue_bytes`, `impulse_ingress_queue_drops`, `impulse_ingress_queue_drop_bytes` | Effective socket sizes, kernel UDP receive/send errors, interface drops |
 | Worker and shard count | `performance.worker_threads`, `performance.packet_shards_per_worker`, `performance.reuseport`, `performance.pin_workers` | `impulse_worker_requests_total`, `impulse_worker_ingress_packets_total`, `impulse_worker_requests_failure`, `impulse_worker_ingress_queue_drops` | CPU utilization by thread/core, scheduler pressure, IRQ distribution |
 | Connection capacity | `performance.max_active_connections`, `performance.new_connections_per_sec`, `performance.new_connections_burst` | `impulse_active_connections`, `impulse_connection_cap_rejects`, `impulse_ingress_rate_limited_total` | TCP connection count, QUIC client concurrency, FD count, CPU, memory |
@@ -100,6 +100,13 @@ before deciding which layer needs capacity.
 each UDP worker socket. More of any of these consumes threads and scheduling
 capacity; none guarantees higher throughput.
 
+When unset, `worker_threads` is detected from CPUs available to the data plane
+(including affinity and Linux cgroup CPU quota). Pingora's H1/H2 server thread
+count follows this value. Pingora's per-backend keep-alive pool limit is split
+across those workers and bounded by the process file-descriptor limit. Account
+for both downstream and upstream TCP/TLS sockets when sizing `LimitNOFILE`;
+the effective pool may be smaller than its configured idle connection limit.
+
 Choose a baseline that leaves CPU for the kernel, control plane, TLS, metrics,
 logging/tracing, and co-located agents. Do not assume one worker per logical CPU
 is optimal. Then vary one topology setting at a time.
@@ -142,6 +149,14 @@ Use `impulse_connection_cap_rejects`,
 `reason` distinguishes connection, global/upstream/backend inflight, route,
 adaptive-admission, brownout, circuit, and buffer pressure. A rising 503 rate
 alone is not evidence that a particular limit should be raised.
+
+HTTP/3 connection-admission buckets are per data-plane worker by default, so
+with `N` workers the aggregate configured rate and burst can reach `N` times
+the per-worker values. Set
+`performance.connection_rate_limit_exact_global: true` for one shared exact
+bucket. This multiplication applies to HTTP/3 Initial packets; HTTP/1.1 and
+HTTP/2 admission is unaffected. Scoped request-rate rules keep their shared
+per-rule budgets.
 
 Before increasing concurrency, verify that CPU and memory retain headroom,
 backend latency does not collapse, timeouts and passive health failures stay

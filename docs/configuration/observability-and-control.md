@@ -1,6 +1,6 @@
 # Observability and Control Configuration
 
-This page owns the Impulse v0.7.0 fields and validation rules for metrics,
+This page owns the Impulse v0.7.6 fields and validation rules for metrics,
 tracing, the Control API, routing observations, and process privilege dropping.
 For a concise composable example, see the
 [Configuration Reference](/docs/configuration/reference#control-api-and-metrics).

@@ -1,8 +1,8 @@
 # Request Lifecycle
 
-This page describes the request path shared by the Pingora and experimental
-HTTP/3 ingress adapters. It focuses on decision ownership rather than wire
-or source-level detail.
+This page describes the Pingora HTTP/1.1 and HTTP/2 proxy path and the separate
+experimental HTTP/3 request path. It focuses on decision ownership rather than
+wire-level detail.
 
 See [Architecture Overview](/docs/architecture/overview) for the canonical
 crate and subsystem ownership map.
@@ -16,8 +16,8 @@ flowchart LR
     select --> preauth["Selected policy and pre-auth admission"]
     preauth --> auth["External auth when configured"]
     auth --> postauth["Post-auth admission"]
-    postauth --> build["Canonical request build"]
-    build --> execute["Transport execution, retry, hedge"]
+    postauth --> build["Protocol-specific upstream request"]
+    build --> execute["Pingora proxy or HTTP/3 transport and retry"]
     execute --> normalize["Response normalization and guardrails"]
     normalize --> writeback["Protocol-specific writeback"]
     writeback --> outcome["Outcome and backend feedback"]
@@ -30,23 +30,21 @@ selection accounting is finalized by the outcome path.
 
 ## 1. Ingress Intake and Validation
 
-The HTTP/3 adapter owns UDP, QUIC/TLS, HTTP/3 connection and stream state. The
-Pingora adapter owns TCP/TLS, HTTP/1.1 or HTTP/2 request intake, and
+The HTTP/3 ingress owns UDP, QUIC/TLS, HTTP/3 connection and stream state.
+Pingora's proxy service owns TCP/TLS, HTTP/1.1 or HTTP/2 request intake, and
 HTTP/1.1-specific upgrade detection.
 
-Each adapter validates its wire contract and produces the HTTP semantics needed
-by shared services. Connection, stream, and Pingora session objects remain adapter-local;
-they are not shared request-policy types.
+Each ingress validates its wire contract and produces the HTTP semantics needed
+by shared services. Connection, stream, and Pingora session objects remain
+protocol-owned; they are not shared request-policy types.
 
 ## 2. Route Resolution and Backend Selection
 
 The shared route service matches the validated method, path, and authority
 against the active generation's route index. It returns the upstream identity
-and match metadata. Edge forwarding then asks the upstream pool to select an
-eligible backend using the configured balancing strategy and request-key input.
-
-Selection filters readiness and retry exclusions before returning a backend and
-starting attempt accounting.
+and match metadata. Pingora's selector chooses an eligible backend for H1/H2;
+the HTTP/3 forwarding path uses the shared selection service. Readiness and
+retry exclusions are applied before dispatch and attempt accounting.
 
 ## 3. Selected Policy and Admission
 
@@ -57,30 +55,31 @@ authorization runs next when configured. Post-auth admission applies quota,
 route/global/upstream/backend inflight protection, queueing, circuit state, and
 adaptive admission as applicable.
 
-Admission services return typed decisions. Pingora and HTTP/3 adapters retain
-only response serialization and protocol lifecycle duties; they should not
-invent different policy semantics.
+Admission services return typed decisions. Pingora's proxy service and the
+HTTP/3 ingress retain protocol lifecycle duties; they should not invent
+different policy semantics.
 
-## 4. Canonical Upstream Request
+## 4. Upstream Request Preparation
 
-After admission, the canonical request builder applies:
+After admission, request preparation applies:
 
 - host-policy and forwarded-header application
-- auth-approved header mutations
-- hop-by-hop request-header filtering
+- protocol-required request-header sanitization (Pingora's standard upstream
+  policy for H1/H2; the HTTP/3 bridge applies its own translation rules)
 - body-mode shaping
 - HTTP/1.1 upgrade request shaping
-- the internal H1 and H2 request builders
+- auth-approved header mutations directly to the Pingora request on H1/H2
 
-## 5. Dispatch, Retry, and Hedge
+## 5. Dispatch and Retry
 
 Per-attempt orchestration applies inflight permits, circuit state, retry
-budget, hedge eligibility, alternate selection, and request deadlines. Each
-attempt is handed to `UpstreamTransportPool` as a backend identity plus a
-canonical request.
+budget, alternate selection, and request deadlines. H1/H2 attempts use
+Pingora's `ProxyHttp` upstream peer and exchange path; HTTP/3 attempts use the
+HTTP/3-side transport path.
 
-The transport returns a canonical response or error. Shared classification maps
-that result to retryability, health feedback, and stable observability reasons.
+Pingora callbacks or the HTTP/3 transport path produce a response or error.
+Shared classification maps that result to retryability, health feedback, and
+stable observability reasons.
 
 ## 6. Response and Streaming
 
@@ -88,7 +87,7 @@ that result to retryability, health feedback, and stable observability reasons.
 bodyless/no-content emission policy. Shared connection guardrails enforce body
 size, prebuffer, idle, and total-streaming limits.
 
-The adapters then diverge only for writeback:
+The paths diverge for protocol-specific request execution and writeback:
 
 - HTTP/3 emits headers, chunks, trailers, and terminal state on the H3
   stream
@@ -100,8 +99,8 @@ The adapters then diverge only for writeback:
 Every terminal path—success, upstream failure, timeout, local rejection,
 overload, client disconnect, or response abort—must finalize through shared
 outcome semantics. The outcome layer owns route/backend metrics, pool request
-accounting, passive health feedback, retry/hedge telemetry, and canonical
-reason mapping.
+accounting, passive health feedback, retry telemetry, and canonical reason
+mapping.
 
 Adapters provide protocol-specific facts but must not independently redefine
 what the terminal result means.
@@ -111,9 +110,10 @@ what the terminal result means.
 - Equivalent Pingora and HTTP/3 requests receive the same route and policy
   decision unless the downstream protocol itself requires different behavior.
 - A route resolves to an upstream before that upstream's policy is evaluated.
-- Backend selection and transport execution remain separate decisions.
-- Only explicit `http://` backends use upstream HTTP/1.1; HTTPS and schemeless
-  backends use upstream HTTP/2 over TLS.
+- Pingora owns H1/H2 backend selection and exchange; edge policy coordinates
+  retries and terminal outcomes.
+- The per-backend `protocol` field controls upstream HTTP version selection;
+  the address scheme independently controls TLS.
 - Every terminal path records an outcome once and releases its accounting and
   admission state.
 

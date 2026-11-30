@@ -1,6 +1,6 @@
 # Routing and Upstreams
 
-This page owns the Impulse v0.7.0 fields and validation rules for routes,
+This page owns the Impulse v0.7.6 fields and validation rules for routes,
 upstreams, backends, health checks, and load balancing. For concise composable
 examples, see the [Configuration Reference](/docs/configuration/reference#routes-and-upstreams).
 
@@ -18,10 +18,12 @@ name used by routing, metrics, runtime views, and policies such as brownout
 | `auth` | object | No | `{}` | API-key, JSON Web Token (JWT), external-auth, scope, and role policy for this route. See [Authentication and Secrets](/docs/configuration/authentication-and-secrets). |
 | `host_policy` | object | No | `{ mode: pass_through, host: null }` | Upstream `Host`/`:authority` selection. |
 | `forwarded_headers` | object | No | `{ mode: overwrite }` | `Forwarded` and `X-Forwarded-*` handling. |
+| `compression` | object | No | `{ enabled: false, minimum_size_bytes: 1024 }` | Optional streaming response compression; see [Configuration Reference](/docs/configuration/reference#cache-and-compression). |
+| `cache` | object | No | `{ enabled: false, max_bytes: 67108864, max_entries: 10000, max_object_bytes: 1048576, max_ttl_secs: 300 }` | Optional bounded in-memory response cache; see [Configuration Reference](/docs/configuration/reference#cache-and-compression). |
 | `tls` | object or `null` | No | `null` | Complete per-upstream TLS override. `null` inherits `upstream_tls`. |
 
 Upstream names must be non-empty. The top-level `load_balancing` field is not
-a fallback in v0.7.0; each upstream either configures its own policy or uses
+a fallback in v0.7.6; each upstream either configures its own policy or uses
 `round-robin`.
 
 ## Route Matching
@@ -118,7 +120,7 @@ colon.
 | `peer_ip`, `client_ip` | Aliases for the connected client IP when that value is available to the selector. |
 | `bearer_token` | Token from a case-insensitive `Bearer` scheme in the `Authorization` header. |
 
-In the v0.7.0 backend-selection path, the client socket address is not supplied
+In the v0.7.6 backend-selection path, the client socket address is not supplied
 to the request-key resolver. Consequently, `peer_ip` and `client_ip` are
 accepted configuration values but fall through to the default key during
 backend selection. They remain usable by policy selectors that supply a client
@@ -154,14 +156,19 @@ Every backend weight must be in the inclusive range `1`–`1000`; the default is
 | --------- | -------- | ------------ | ----------- | ----------- |
 | `id` | string | Yes | — | Non-empty label used in logs, metrics, and runtime views. |
 | `address` | string | Yes | — | Backend origin: `host`, `host:port`, `https://host[:port]`, `http://host[:port]`, or bracketed IPv6 with an explicit port. |
+| `protocol` | string | No | `auto` | Upstream HTTP version: `auto`, `http1`, or `http2`. TLS is determined by the address scheme, independently of this setting. |
 | `weight` | integer | No | `100` | Relative weight in the range `1`–`1000`, subject to the strategy matrix above. |
 | `health_check` | object or `null` | No | `null` | Active health-check policy. `null` disables active polling. |
 
 Only `http` and `https` schemes are accepted. Addresses cannot contain a path,
 query, or fragment. A missing scheme means HTTPS. HTTPS defaults to port `443`
-and selects HTTP/2 transport; HTTP defaults to port `80` and selects HTTP/1.1.
-Both protocols can appear in one upstream. Duplicate normalized origins are
-rejected across the entire configuration.
+and HTTP defaults to port `80`. The `protocol` field independently selects
+the upstream HTTP version: `auto` negotiates HTTP/2 or HTTP/1.1 for TLS
+backends, and uses HTTP/1.1 for cleartext `http://` backends. Explicit `http1`
+or `http2` values select that version. Upstream TLS settings apply to HTTPS
+addresses; selecting a protocol does not enable or disable TLS. Both protocols
+can appear in one upstream. Duplicate normalized origins are rejected across
+the entire configuration.
 
 ### Health Checks
 

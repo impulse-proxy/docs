@@ -1,6 +1,6 @@
 # Feature and Limitation Matrix
 
-This is the canonical capability summary for Impulse v0.7.0. Impulse is pre-GA
+This is the canonical capability summary for Impulse v0.7.6. Impulse is pre-GA
 software intended for controlled production rollout. Pingora HTTP/1.1 and
 HTTP/2 are the production ingress path; HTTP/3 remains experimental.
 
@@ -12,12 +12,12 @@ HTTP/2 are the production ingress path; HTTP/3 remains experimental.
 | **Build-selected** | Available only when its Cargo feature is compiled into the binary. |
 | **Not available** | No first-class v0.7 implementation. |
 
-| Area | Capability | Status | v0.7.0 boundary |
+| Area | Capability | Status | v0.7.6 boundary |
 | --- | --- | --- | --- |
 | Ingress | HTTP/1.1 and HTTP/2 | **Supported** | Pingora over TLS/TCP. Cleartext HTTP/1.1 and h2c ingress are not available. |
 | Ingress | HTTP/3 | **Experimental** | QUIC with TLS 1.3 over UDP. Uses the shared runtime but must be evaluated independently. |
-| Upstream | HTTP/1.1 | **Supported** | Selected by an explicit `http://` backend address. |
-| Upstream | HTTP/2 | **Supported** | Selected by `https://` or a schemeless secure backend address. |
+| Upstream | HTTP/1.1 | **Supported** | Selected with each backend's `protocol: http1`, or negotiated by `protocol: auto` through TLS ALPN; cleartext HTTP defaults to HTTP/1.1. |
+| Upstream | HTTP/2 | **Supported** | Selected with each backend's `protocol: http2`, or negotiated by `protocol: auto` through TLS ALPN. |
 | Upstream | HTTP/3 | **Not available** | Impulse does not connect to backends over HTTP/3. |
 | Tunnels | WebSocket | **Partial** | Pingora HTTP/1.1 upgrade requires an `http://` backend. HTTP/3 uses extended CONNECT. Pingora HTTP/2 is not an HTTP/1.1 upgrade path. |
 | Tunnels | CONNECT | **Partial** | Disabled by default and constrained by route and authority/port policy. It is not a general forward-proxy surface. |
@@ -27,11 +27,11 @@ HTTP/2 are the production ingress path; HTTP/3 remains experimental.
 | Authentication | API keys | **Build-selected** | Per-upstream header authentication through `api-key-auth`. Keys are configured values, not dynamic identities. |
 | Authentication | JWT and JWKS | **Build-selected** | `HS256`, `RS256`, and `ES256`, static keys or direct JWKS URL, issuer/audience checks, and required scopes/roles through `jwt-auth`. No generic policy language. |
 | Authentication | External authorization | **Build-selected** | Generic HTTP decisions and OIDC discovery/introspection through `external-auth`. No browser login, SSO, or session management. |
-| Admission | Connection and request rate limits | **Build-selected** | Connection limiting, scoped local token buckets, and distributed quota are separate features. Core inflight, queue, body, and overload protection remain host-owned. |
+| Admission | Connection and request rate limits | **Build-selected** | HTTP/3 connection token buckets are per worker by default; `performance.connection_rate_limit_exact_global: true` selects one shared bucket. HTTP/1.1 and HTTP/2 admission is unaffected. Scoped request buckets and distributed quota are separate features. Core inflight, queue, body, and overload protection remain host-owned. |
 | Caching | Response cache | **Build-selected** | Shared H1/H2/H3 eligibility and key policy with bounded in-memory storage. No disk or distributed cache. Authorization, cookies, bodies, private responses, and unsupported `Vary` values bypass caching. |
 | Compression | Response compression | **Build-selected** | Shared negotiated streaming gzip for eligible H1/H2/H3 responses. Brotli and Zstandard are not available. |
 | TLS | Downstream TLS and mTLS | **Supported** | Default and exact-SNI identities with optional or required client certificates on Pingora and HTTP/3. No CRL or OCSP validation. |
-| TLS | Upstream TLS and mTLS | **Supported** | Certificate and hostname verification, custom CA material, and optional client identity for HTTP/2 backends. |
+| TLS | Upstream TLS and mTLS | **Supported** | Certificate and hostname verification, custom CA material, and optional client identity for HTTP/1.1 or HTTP/2 backends. |
 | Runtime | Validate, preview, and activate | **Supported** | Whole-file candidate generations are prepared before atomic publication. Invalid or unavailable-plugin candidates leave the active generation unchanged. |
 | Runtime | Rollback | **Supported** | Publishes a retained eligible generation. History is bounded and is not a durable configuration, binary, or secret backup. |
 | Runtime | Live configuration reload | **Partial** | Routes, upstreams, runtime policies, and `log.level` activate live. Listener removal/bind changes, operational listener binds, logging sink/format, tracing startup settings, control-plane threads, and cache storage limits require restart. |
@@ -42,7 +42,7 @@ HTTP/2 are the production ingress path; HTTP/3 remains experimental.
 | Build | Custom profile | **Supported** | `--no-default-features` plus explicit plugin features. Startup and reload reject configuration requiring a plugin absent from the binary. |
 | Extensions | Runtime-loaded plugins, WAF, or scripting | **Not available** | Plugins are compiled Rust implementations. There is no Lua, WebAssembly, dynamic third-party extension, WAF, or content-inspection runtime. |
 | Platform | Fleet control plane | **Not available** | Runtime management is per-process and file-backed; there is no granular object API, xDS/ADS fleet service, or Kubernetes operator. |
-| Packaging | Host and container deployment | **Partial** | Debian/systemd assets and a production Dockerfile exist. v0.7 does not publish a canonical public registry image. |
+| Packaging | Host and container deployment | **Partial** | Debian/systemd assets and a production Dockerfile exist. The repository has no release or registry-publishing workflow; public package and image availability is unresolved. |
 
 Exact behavior belongs in the focused references:
 
@@ -53,6 +53,23 @@ Exact behavior belongs in the focused references:
 - [Reload and Drain](/docs/operations/reload-and-drain)
 - [Production Deployment](/docs/deployment/production)
 
-Release changes are recorded in the
-[repository changelog](https://github.com/impulse-proxy/impulse/blob/master/CHANGELOG.md)
-and [GitHub Releases](https://github.com/impulse-proxy/impulse/releases).
+## Upgrade to v0.7.6
+
+Before upgrading, remove the `resilience.hedging` block from every
+configuration, including blocks with `enabled: false`. Hedging was not
+implemented, and v0.7.6 removed the inactive configuration contract; because
+configuration rejects unknown fields, a leftover `hedging` key now prevents
+startup or activation. The six `impulse_hedge_*` metric families were also
+removed. Update any dashboards, recording rules, or alerts that query them.
+
+Some shipped observability artifacts still contain stale references:
+`GET /admin/runtime` advertises dashboard metadata named `retries_hedges`, and
+the retry/hedge Grafana dashboard, Prometheus recording rules, and alert rules
+still refer to removed hedge series. The control-plane Grafana dashboard also
+queries the removed watchdog restart-hook metric. These names and queries do
+not mean the features or metrics are supported; treat them as source cleanup
+follow-ups and update or remove those artifacts before relying on them.
+
+Release changes are recorded in the repository `CHANGELOG.md`. Tags
+`v0.7.0` through `v0.7.6` exist in the reviewed source checkout. Public GitHub
+Release assets were not confirmed, so package publication remains unresolved.

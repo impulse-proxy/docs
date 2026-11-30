@@ -1,9 +1,9 @@
 # Architecture Overview
 
-Impulse separates protocol I/O from shared proxy decisions. Pingora provides
-production HTTP/1.1 and HTTP/2 ingress. A separate adapter provides
-experimental HTTP/3. Both pin one runtime generation and call the same edge
-request service.
+Impulse uses Pingora's proxy contract for production HTTP/1.1 and HTTP/2
+ingress and upstream forwarding. HTTP/3 ingress remains a separate experimental
+path. Both pin one runtime generation and share policy and request services;
+the duplicate ingress translation adapter was removed for Pingora.
 
 ## System Shape
 
@@ -12,7 +12,7 @@ flowchart LR
     config["Validated configuration"] --> prepare["Runtime preparation"]
     prepare --> generation["Immutable runtime generation"]
 
-    h12["H1/H2 clients"] --> pingora["Pingora ingress adapter"]
+    h12["H1/H2 clients"] --> pingora["Pingora ProxyHttp"]
     h3["H3 clients"] --> http3["HTTP/3 ingress adapter"]
     generation -.-> pingora
     generation -.-> http3
@@ -20,10 +20,12 @@ flowchart LR
     pingora --> edge["Shared edge request service"]
     http3 --> edge
     edge --> plugins["Compiled plugin plan"]
-    edge --> lb["Load balancing"]
-    lb --> bridge["Request/response bridge"]
-    bridge --> transport["Pingora H1/H2 upstream transport"]
-    transport --> backends["Backends"]
+    edge --> policy["Shared policy and request services"]
+    policy --> pingora
+    pingora --> backends["Pingora backends and selectors"]
+    edge --> bridge["HTTP/3 request translation"]
+    bridge --> transport["HTTP/3 upstream execution"]
+    transport --> backends
 
     operations["Control API, metrics, watchdog"] --> views["Runtime and observability views"]
     generation -.-> views
@@ -42,19 +44,21 @@ policies, start services, or reconstruct the active generation.
 | `impulse-config` | YAML schema, validation, secret resolution, and normalized runtime inputs |
 | `impulse-runtime` | Generation identity and lifecycle state contracts |
 | `impulse-edge` | Runtime supervision, shared routing, request execution, retry coordination, response processing, and exactly-once completion |
-| `impulse-pingora-ingress` | Pingora listener integration and H1/H2 downstream translation |
+| `impulse-pingora-ingress` | Pingora listener service and connection admission |
 | `impulse-http3-ingress` | QUIC workers and HTTP/3 downstream translation |
 | `impulse-contracts` | Dependency-light identities, decisions, outcomes, and plugin views |
 | `impulse-plugins` | Compiled phase plans and plugin execution |
 | `impulse-policy` | Protocol-neutral policy evaluation and policy-owned state |
-| `impulse-lb` | Backend membership, readiness, selection, and pool accounting |
-| `impulse-bridge` | Canonical Host, forwarding, framing, trailer, and normalization rules |
-| `impulse-transport` | Upstream identities, Pingora H1/H2 sessions, pooling, reuse, and exchange lifecycle |
+| `impulse-lb` | Integration for Pingora-owned backends, discovery, and selectors |
+| `impulse-bridge` | HTTP/3 request translation, application header policy, and response normalization |
+| `impulse-transport` | Backend peer construction, HTTP/3 upstream execution, timeout and identity handling |
 | `impulse-operations` | Control API, metrics endpoint, administrative security, and watchdog services |
 | `impulse-observability` | Bounded labels, metrics, snapshots, rendering, and recording APIs |
 
-No ingress adapter owns routing, policy state, backend health, retries, or
-terminal outcomes. No operations service owns mutable request-path state.
+The HTTP/3 ingress translates its wire protocol into shared request services.
+Pingora's proxy contract handles HTTP/1.1 and HTTP/2 proxying directly; no
+separate H1/H2 request adapter or exchange bridge sits between edge and
+Pingora. No operations service owns mutable request-path state.
 
 ## Ingress Adapters
 
@@ -62,11 +66,12 @@ terminal outcomes. No operations service owns mutable request-path state.
 | --- | --- | --- |
 | Status | Production H1/H2 | Experimental H3 |
 | Network I/O | TCP, TLS, ALPN, Pingora sessions | UDP, QUIC, TLS, H3 streams |
-| Adapter work | Connection filtering, request/response translation, downstream tunnels | Packet workers, stream parsing, response framing, downstream tunnels |
-| Shared work | Route, plugins, admission, backend selection, upstream execution, response policy, completion | Same |
+| Proxy work | `ProxyHttp` request lifecycle, standard upstream request sanitization, backend selection, H1/H2 exchange, response handling | Packet workers, stream parsing, response framing, downstream tunnels |
+| Shared work | Route, plugins, admission, policy, outcomes, and runtime generation | Same, with HTTP/3-specific bridge and transport execution |
 
-Adapters expose borrowed request views and translate typed edge decisions back
-to their wire protocol. Bodies, sockets, sessions, and connection-close permits
+HTTP/3 exposes borrowed request views and translates typed edge decisions back
+to its wire protocol. Pingora request header mutations are applied directly to
+Pingora's request. Bodies, sockets, sessions, and connection-close permits
 remain protocol-owned.
 
 ## Shared Request Service
@@ -77,8 +82,10 @@ For each request, edge:
 2. resolves the route and its generation-owned policy plan
 3. executes request plugins once, before retry attempts
 4. applies mandatory overload admission
-5. selects an eligible backend through `impulse-lb`
-6. builds and executes the upstream exchange through bridge and transport
+5. selects an eligible Pingora backend for H1/H2; HTTP/3 uses the shared
+   selection service
+6. executes the H1/H2 exchange through Pingora; HTTP/3 uses its bridge and
+   transport path
 7. applies shared response policy while the host retains body I/O
 8. records one terminal outcome and releases accounting
 
@@ -119,17 +126,11 @@ required. Startup-owned changes are rejected during live activation.
 
 ## Load Balancing and Transport
 
-`impulse-lb` decides which ready backend should receive an attempt. It owns
-selection algorithms, health readiness, retry exclusions, discovery membership,
-and selection accounting. It does not open connections or execute HTTP.
-
-`impulse-transport` realizes the selected backend. It owns connection identity,
-TLS and proxy settings, Pingora H1/H2 sessions, pooling, multiplexing, reuse,
-rotation, cancellation, and upstream tunnel leases. It does not route requests,
-run plugins, or decide retries.
-
-The bridge between them applies the canonical HTTP transformation rules without
-owning either selection or network sessions.
+Pingora backends own H1/H2 selection and readiness filtering. Impulse publishes
+discovered membership and records bounded selector observations, while shared
+edge policy coordinates retries and request outcomes. Pingora owns H1/H2 peer
+selection, connection pools, sessions, and HTTP exchange. The transport crate
+constructs Pingora peers and handles HTTP/3 upstream exchanges and identities.
 
 ## Operations and Observability
 
@@ -145,10 +146,11 @@ instance names do not become metric labels.
 
 ## Architectural Rules
 
-- Protocol mechanics stay in ingress adapters.
+- HTTP/1.1 and HTTP/2 proxy mechanics stay in Pingora's proxy contract.
 - Shared request meaning stays in edge.
 - Plugin plans and runtime resources never mix generations.
-- Load balancing selects; transport connects and exchanges.
+- Pingora selects and proxies H1/H2; the transport crate constructs its peers
+  and executes HTTP/3 exchanges.
 - Bodies and connection-close ownership remain with the host that can observe them.
 - Plugins cannot retry, complete, log, or finalize requests independently.
 - Operational services consume views rather than ingress or transport internals.

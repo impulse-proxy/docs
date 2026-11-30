@@ -202,7 +202,7 @@ precedence but does not, or if workers appear to use different generations.
 
 - The backend process, network path, health endpoint, or dependency is unavailable.
 - Health-check path, port, timeout, TLS mode, or backend protocol is wrong.
-- DNS resolution or client rotation produced no usable member.
+- DNS resolution or Pingora discovery publication left no usable member.
 - Every backend is unhealthy, suppressed, or rejected by an open circuit.
 
 ### Read-only diagnostic checks
@@ -210,7 +210,8 @@ precedence but does not, or if workers appear to use different generations.
 - Inspect backend inventory and health in `GET /admin/runtime`.
 - Query `impulse_health_checks_total`, health successes/failures, `impulse_health_failures_total`, backend errors/timeouts, and backend request outcomes.
 - From the Impulse network boundary, check the configured health endpoint and, for TLS, the expected hostname and trust chain.
-- Correlate failures with DNS, rotation, circuit-breaker, deploy, and latency signals.
+- Correlate failures with DNS resolution, selector/discovery, circuit-breaker,
+  deploy, and latency signals.
 
 ### Safe remediation
 
@@ -368,36 +369,37 @@ or runtime history and the active snapshot disagree.
 
 ### Observable signal
 
-- DNS refresh failures, address-set changes, or backend-client rotation failures rise.
-- Backend membership or health flaps and failures follow resolved-address changes.
-- The runtime retains stale members or connection attempts target unexpected addresses.
+- Backend health or request outcomes change after DNS records change.
+- The runtime backend inventory shows an unexpected or stale resolved-address set.
+- The `impulse_backend_dns_resolved_addresses` gauge or last-success timestamp changes unexpectedly.
 
 ### Likely causes
 
 - DNS is unavailable, slow, unstable, or returning empty/changing address sets.
 - Resolver behavior or records changed more quickly than the configured refresh cadence.
-- A client rotation after a valid address-set change failed, leaving stale pooled connections.
 - Newly resolved members fail network, TLS, protocol, or health checks.
 
 ### Read-only diagnostic checks
 
-- Query DNS refresh successes/failures, address-set changes, last success, resolved-address count, client rotations/failures, and per-address connect attempts.
+- Inspect the backend inventory and the `impulse_backend_dns_last_refresh_success_seconds` and `impulse_backend_dns_resolved_addresses` gauges, when available.
 - Compare the runtime backend inventory with `getent ahosts <name>` or an approved DNS query from the same host/network namespace.
-- Correlate refresh and rotation timestamps with health transitions, TLS failures, and backend outcomes.
-- Remember that a failed or empty refresh preserves the last usable address set; DNS success and client-rotation success are separate outcomes.
+- Correlate DNS state with backend health, request outcomes, and DNS-resolution warnings in the service logs.
+- A failed or empty refresh preserves the last usable address set; current
+  metrics expose DNS last-success and resolved-address state, not refresh
+  failures or discovery-publication outcomes.
 
 ### Safe remediation
 
 - Restore resolver reachability or stabilize the authoritative record.
 - Correct an endpoint or refresh policy through `validate → preview → activate`.
-- Reduce traffic to affected members while a valid address set and rotated clients are re-established.
+- Reduce traffic to affected members while a valid address set is re-established.
 - Verify new connections use the intended addresses before returning full traffic.
 
 ### Escalation criteria
 
-Escalate when rotations repeatedly fail after valid DNS changes, runtime
-membership diverges from retained resolution state, stale addresses cause
-continued impact, or churn cannot be controlled at the DNS/service-discovery layer.
+Escalate when the runtime inventory remains inconsistent with DNS after
+recovery, stale addresses cause continued impact, or churn cannot be
+controlled at the DNS/service-discovery layer.
 
 ## Secret/certificate reload failure
 

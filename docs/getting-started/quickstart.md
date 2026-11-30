@@ -1,6 +1,6 @@
 # Quickstart
 
-This guide builds Impulse v0.7.0 and proxies one request through its production
+This guide builds Impulse v0.7.6 and proxies one request through its production
 Pingora HTTP/1.1 ingress. HTTP/3 is optional and experimental.
 
 You need Git, Rust, OpenSSL, Python 3, and `curl`.
@@ -8,7 +8,7 @@ You need Git, Rust, OpenSSL, Python 3, and `curl`.
 ## 1. Build Impulse
 
 ```bash
-git clone --branch v0.7.0 --depth 1 https://github.com/impulse-proxy/impulse.git
+git clone --branch v0.7.6 --depth 1 https://github.com/impulse-proxy/impulse.git
 cd impulse
 cargo build --release --locked -p impulse --bin impulse
 ```
@@ -109,7 +109,7 @@ cargo build --release --locked -p impulse-h3-client --bin h3_client
   --insecure
 ```
 
-HTTP/3 is experimental in v0.7.0 and should be evaluated separately from the
+HTTP/3 is experimental in v0.7.6 and should be evaluated separately from the
 production H1/H2 path.
 
 ## Before Production

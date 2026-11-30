@@ -4,16 +4,15 @@ This page answers one question: **how do I run the Impulse container?**
 
 ## Image Availability
 
-The Impulse v0.7.0 repository does not define a registry-publication
-workflow or a public image reference. Do not guess a Docker Hub or GHCR image
-name: an image with the same project name may be unrelated. The supported v0.7.0
-container artifact is the production Dockerfile under `packaging/docker/`,
-which produces the local image `impulse:packaging`.
+The repository has no registry-publication workflow or public image reference.
+Public registry availability has not been confirmed, so treat it as
+unresolved. Do not guess a Docker Hub or GHCR image name. The repository
+provides a production Dockerfile under `packaging/docker/`, which builds the
+local image `impulse:packaging`.
 
-When an official release publishes a container, use the exact immutable tag or
-digest listed on that release. The run contract below remains the same: mount a
-configuration at `/etc/impulse/config.yaml`, mount its certificate files, and
-publish both UDP and TCP for the listener port.
+The run contract below uses a configuration at `/etc/impulse/config.yaml`,
+mounts its certificate files, and publishes both UDP and TCP for the listener
+port.
 
 ## Build the Packaged Image
 
@@ -102,8 +101,8 @@ choice before production; the image itself defaults to UID `10001`.
 
 ## Production Boundaries
 
-- Pin an official image by version or digest when registry publication exists;
-  do not deploy a floating tag.
+- Build from a reviewed source tag and record the resulting local image digest
+  for deployment; the repository does not establish an official published tag.
 - Keep configuration, certificates, keys, and secret files in read-only mounts.
 - Do not expose metrics or the Control API merely by publishing their ports.
   Configure their bind addresses, TLS, authentication, and network boundary as

@@ -5,15 +5,16 @@ slug: /
 sidebar_position: 1
 ---
 
-Impulse v0.7.0 is a pre-GA reverse proxy for controlled production rollout.
-Pingora serves production HTTP/1.1 and HTTP/2 traffic. An independent HTTP/3
-ingress is available experimentally. All three protocols share routing, policy,
-load balancing, runtime generations, and observability.
+Impulse v0.7.6 is a pre-GA reverse proxy for controlled production rollout.
+Pingora serves production HTTP/1.1 and HTTP/2 traffic. HTTP/3 is available
+through a separate experimental ingress. All paths share routing and policy
+services, runtime generations, and observability; backend selection and
+upstream exchange follow the protocol-specific paths.
 
 | Ingress | Status | Runtime |
 | --- | --- | --- |
 | HTTP/1.1 and HTTP/2 | Production | Pingora |
-| HTTP/3 | Experimental | QUIC/HTTP3 adapter |
+| HTTP/3 | Experimental | QUIC/HTTP/3 ingress |
 
 Impulse is not yet generally available. Validate the exact protocols,
 policies, backends, reloads, and failure modes used by your deployment before

@@ -1,6 +1,6 @@
 # Metrics Reference
 
-This page is the authority for metric families emitted by Impulse v0.7.0. It
+This page is the authority for metric families emitted by Impulse v0.7.6. It
 records each family's Prometheus exposition type, labels, unit, and meaning.
 
 ## Endpoint and Exposition
@@ -79,7 +79,7 @@ never select a pool use `route="unrouted"`.
 
 The sampling interval comes from `IMPULSE_ROUTE_LATENCY_SAMPLE_EVERY` and
 defaults to `1`. The three percentile series are gauge-like current values, but
-the v0.7.0 renderer emits no Prometheus `# TYPE` declaration for them; consumers
+the v0.7.6 renderer emits no Prometheus `# TYPE` declaration for them; consumers
 therefore parse them as `untyped`.
 
 ## Worker Metrics
@@ -170,19 +170,13 @@ degraded local-fallback modes.
 | `impulse_request_buffer_limit_rejects` | counter | — | requests | Requests rejected by request-buffer byte caps. |
 | `impulse_response_prebuffer_limit_rejects` | counter | — | responses | Unknown-length upstream responses rejected by the prebuffer cap. |
 
-## Retries and Hedging
+## Retries
 
 | Metric | Type | Labels | Unit | Meaning |
 | --- | --- | --- | --- | --- |
 | `impulse_retries_total` | counter | — | attempts | Retry attempts across all routes. |
 | `impulse_retry_denied_total` | counter | `reason` | attempts | Retry attempts blocked by policy or available request state. |
 | `impulse_retry_attempts_total` | counter | `reason` | attempts | Retries started for the classified prior error. |
-| `impulse_hedge_triggered_total` | counter | — | attempts | Hedge attempts started. |
-| `impulse_hedge_won_total` | counter | — | requests | Requests for which the hedge response arrived first. |
-| `impulse_hedge_wasted_total` | counter | — | attempts | Hedge attempts that did not win. |
-| `impulse_hedge_primary_won_after_trigger_total` | counter | — | requests | Hedged requests for which the primary still won. |
-| `impulse_hedge_primary_late_ms_total` | counter | — | milliseconds | Sum of primary lateness after hedge trigger. |
-| `impulse_hedge_primary_late_samples_total` | counter | — | observations | Lateness observations contributing to the aggregate. |
 
 Retry-denial reasons are `budget`, `no_bodyless`, and `no_alternate`.
 Retry-attempt reasons are `timeout`, `transport`, and `pool`.
@@ -192,6 +186,9 @@ Retry-attempt reasons are `timeout`, `transport`, and `pool`.
 | Metric | Type | Labels | Unit | Meaning |
 | --- | --- | --- | --- | --- |
 | `impulse_downstream_tls_handshake_success_total` | counter | — | handshakes | Successful downstream TLS handshakes across listeners. |
+| `impulse_downstream_tls_handshake_full_total` | counter | — | handshakes | Successful full downstream TLS handshakes. |
+| `impulse_downstream_tls_handshake_resumed_total` | counter | — | handshakes | Successful resumed downstream TLS handshakes. |
+| `impulse_downstream_tls_resumption_ratio` | gauge | — | ratio | Fraction of successful downstream TLS handshakes resumed. |
 | `impulse_downstream_tls_handshake_failure_total` | counter | `listener`, `reason` | handshakes | Failed downstream TLS handshakes by listener and classified reason. |
 | `impulse_downstream_tls_certificate_selection_total` | counter | `listener`, `selection` | handshakes | Server-certificate selection results. |
 | `impulse_downstream_tls_alpn_total` | counter | `listener`, `protocol` | handshakes | Negotiated ALPN protocols. |
@@ -219,6 +216,78 @@ Certificate selection is `exact_sni`, `default_only`, `fallback_no_sni`, or
 `impulse_upstream_mtls_handshake_failure_total`; upstream mTLS failures use
 `impulse_upstream_tls_failure_total`.
 
+## Pingora, Connection Reuse, and HTTP/2 Capacity
+
+These families report the HTTP/1.1 and HTTP/2 proxy path implemented through
+Pingora. They are process-wide unless a label is shown.
+
+| Metric | Type | Labels | Unit | Meaning |
+| --- | --- | --- | --- | --- |
+| `impulse_downstream_connections_accepted_total` | counter | — | connections | Accepted downstream connections. |
+| `impulse_downstream_connections_reused_total` | counter | — | reuse events | Downstream connection reuse events. |
+| `impulse_downstream_connections_closed_total` | counter | — | connections | Closed downstream connections. |
+| `impulse_downstream_connection_reuse_ratio` | gauge | — | ratio | Fraction of downstream requests served on reused connections. |
+| `impulse_upstream_connections_created_total` | counter | — | connections | Upstream connections created by Pingora. |
+| `impulse_upstream_connections_reused_total` | counter | — | reuse events | Upstream connections reused by Pingora. |
+| `impulse_upstream_connections_rejected_total` | counter | — | attempts | Upstream connection attempts rejected by Pingora. |
+| `impulse_upstream_connections_closed_total` | counter | — | connections | Upstream connections closed after Pingora proxy errors. |
+| `impulse_upstream_connection_reuse_ratio` | gauge | — | ratio | Fraction of upstream requests served on reused connections. |
+| `impulse_upstream_tls_handshake_full_total` | counter | — | handshakes | Successful full upstream TLS handshakes observed by Pingora. |
+| `impulse_upstream_tls_handshake_resumed_total` | counter | — | handshakes | Successful resumed upstream TLS handshakes observed by Pingora. |
+| `impulse_upstream_tls_resumption_ratio` | gauge | — | ratio | Fraction of observed upstream TLS handshakes resumed. |
+| `impulse_h2_connections_created_total` | counter | — | connections | HTTP/2 upstream connections created. |
+| `impulse_h2_streams_reused_total` | counter | — | streams | Streams opened on reused HTTP/2 upstream connections. |
+| `impulse_http2_session_reuse_ratio` | gauge | — | ratio | Fraction of HTTP/2 upstream streams opened on reused sessions. |
+| `impulse_h2_capacity_saturation_total` | counter | — | signals | HTTP/2 upstream `REFUSED_STREAM` capacity signals. |
+| `impulse_pingora_pool_saturation_total` | counter | — | events | Times Pingora opened an HTTP/2 connection because existing sessions had no usable stream capacity. |
+| `impulse_pingora_h2_stream_capacity` | gauge | — | streams | Available stream slots on the most recently selected Pingora HTTP/2 session. |
+| `impulse_h2_stream_resets_total` | counter | — | resets | HTTP/2 upstream stream reset errors. |
+| `impulse_h2_goaway_total` | counter | — | events | HTTP/2 upstream `GOAWAY` errors. |
+
+## Pingora Backend Selection and Discovery
+
+| Metric | Type | Labels | Unit | Meaning |
+| --- | --- | --- | --- | --- |
+| `impulse_pingora_lb_selector_generation` | gauge | — | generation | Current Pingora selector runtime generation. |
+| `impulse_pingora_lb_selector_rebuilds_total` | counter | — | rebuilds | Pingora selector instances rebuilt. |
+| `impulse_pingora_lb_selector_failures_total` | counter | — | failures | Pingora selector rebuild and selection failures. |
+| `impulse_pingora_lb_selections_total` | counter | — | selections | Backends selected by Pingora load balancing. |
+| `impulse_pingora_discovery_refresh_total` | counter | `outcome` | refreshes | Pingora discovery refresh outcomes. |
+| `impulse_pingora_discovery_membership_generation` | gauge | `upstream` | generation | Current Pingora discovery membership generation. |
+| `impulse_pingora_discovery_rebuild_duration_seconds` | gauge | `upstream` | seconds | Duration of the latest Pingora selector rebuild. |
+
+Pingora uses its backend and selector state for H1/H2 selection and readiness.
+These process-wide counters do not identify a particular backend. Use the
+runtime inventory and bounded logs for backend-level detail.
+
+## Plugin, Cache, and Compression Metrics
+
+| Metric | Type | Labels | Unit | Meaning |
+| --- | --- | --- | --- | --- |
+| `impulse_plugin_executions_total` | counter | `kind`, `phase`, `outcome` | executions | Compiled plugin executions by fixed kind, phase, and outcome. |
+| `impulse_plugin_activations_total` | counter | `outcome` | activations | Compiled plugin generation activations by outcome. |
+| `impulse_active_plugins` | gauge | `kind` | instances | Active compiled plugin instances by fixed kind. |
+| `impulse_plugin_async_duration_seconds_total` | counter | `kind` | seconds | Total time spent executing asynchronous plugins by kind. |
+| `impulse_plugin_async_duration_samples_total` | counter | `kind` | executions | Timed asynchronous plugin executions by kind. |
+| `impulse_response_cache_outcomes_total` | counter | `outcome` | events | Response cache events by bounded outcome. |
+| `impulse_response_compression_outcomes_total` | counter | `outcome` | decisions | Response compression decisions by bounded outcome. |
+| `impulse_response_compression_input_bytes_total` | counter | — | bytes | Uncompressed response bytes processed by gzip compression. |
+| `impulse_response_compression_output_bytes_total` | counter | — | bytes | Compressed response bytes produced by gzip compression. |
+
+Asynchronous plugin duration metrics are available only when
+`observability.metrics.detailed_plugin_timing` is enabled; the default is
+`false`. Execution, activation, and active-instance metrics do not require that
+timing option.
+
+## Per-Worker Backend Errors
+
+| Metric | Type | Labels | Unit | Meaning |
+| --- | --- | --- | --- | --- |
+| `impulse_worker_backend_timeouts` | counter | `worker` | events | Backend timeouts attributed to each worker thread. |
+| `impulse_worker_backend_errors` | counter | `worker` | events | Backend errors attributed to each worker thread. |
+
+`worker` uses the process-local form `worker-<zero-based-index>`.
+
 ## Secrets and Certificate Reloads
 
 | Metric | Type | Labels | Unit | Meaning |
@@ -234,25 +303,16 @@ resolution uses `reason="resolved"`; certificate reloads use
 `cert_reload_applied` or `cert_reload_failed`. Upstream secret reload reasons
 also use runtime activation and upstream-mTLS material reason slugs.
 
-## Backend DNS, Connections, and Client Rotation
+## Backend DNS State
 
 | Metric | Type | Labels | Unit | Meaning |
 | --- | --- | --- | --- | --- |
-| `impulse_backend_dns_refresh_success_total` | counter | — | refreshes | Successful backend DNS refreshes across all backends. |
-| `impulse_backend_dns_refresh_failure_total` | counter | — | refreshes | Failed backend DNS refreshes across all backends. |
-| `impulse_backend_dns_address_set_changes_total` | counter | — | refreshes | Successful refreshes that changed the resolved address set. |
-| `impulse_backend_client_rotations_total` | counter | — | rotations | Successful backend-client rotations caused by DNS address-set changes. |
-| `impulse_backend_client_rotation_failures_total` | counter | — | rotations | Failed rotations after DNS changes; stale pooled connections may remain. |
 | `impulse_backend_dns_last_refresh_success_seconds` | gauge | `backend` | Unix seconds | Last successful DNS refresh for the backend identity. |
 | `impulse_backend_dns_resolved_addresses` | gauge | `backend` | addresses | Current resolved-address count retained for the backend. |
-| `impulse_backend_client_rotations` | counter | `backend` | rotations | Successful DNS-triggered client rotations by backend. |
-| `impulse_backend_connect_attempt_total` | counter | `backend`, `hostname`, `resolved_addr` | attempts | Observed upstream socket connection attempts to resolved addresses. |
 
-The five unlabeled families are process-wide aggregates. The similarly named
-`impulse_backend_client_rotations{backend=...}` family is the per-backend
-breakdown. Connect-attempt cardinality is capped at 512 distinct keys; after
-the cap, new hostname/address combinations use `hostname="__over_cap__"` and
-`resolved_addr="__over_cap__"` for each backend.
+Use the backend inventory and these per-backend gauges to inspect the last
+successful DNS refresh and the number of retained addresses. The current
+metrics do not report DNS refresh outcomes or client-rotation attempts.
 
 ## JWT and JWKS
 
@@ -288,7 +348,6 @@ label. State values are `never_fetched`, `fresh`, `stale`,
 | `impulse_control_api_audit_event_drops` | counter | — | events | Administrative audit records dropped before persistence. |
 | `impulse_control_api_audit_write_failures` | counter | — | failures | Audit-sink open or write failures. |
 | `impulse_watchdog_restart_requests` | counter | — | requests | Restart requests made by the watchdog. |
-| `impulse_watchdog_restart_hooks` | counter | — | executions | Watchdog restart commands executed. |
 | `impulse_watchdog_degraded_windows` | counter | — | windows | Watchdog evaluation windows classified as degraded. |
 | `impulse_runtime_panics` | counter | — | panics | Runtime task panics observed. |
 
@@ -299,15 +358,13 @@ otherwise it is `failure`. Rejection and failure reasons are `invalid_config`,
 
 ## Compatibility and Deprecation Status
 
-No emitted v0.7.0 metric family is marked deprecated in the current source.
 These compatibility surfaces are intentionally retained:
 
 - unlabeled `impulse_requests_total`, `impulse_requests_success`, and
   `impulse_requests_failure` alongside the labeled upstream, backend, route,
   and worker families
 - coarse `outcome` label values on request-result families
-- process-wide backend DNS and rotation counters alongside per-backend state
-  and rotation families
+- backend DNS last-success and resolved-address gauges keyed by backend
 
 Do not infer a missing family from a related feature name. In particular,
 upstream mTLS failures are part of `impulse_upstream_tls_failure_total`, not a

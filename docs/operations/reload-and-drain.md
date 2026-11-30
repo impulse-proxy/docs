@@ -36,7 +36,7 @@ Live activation is the normal path for runtime-managed domains such as:
 - routes and upstream definitions
 - backend sets and backend weights
 - load-balancing policy
-- admission, overload, retry, hedge, and quota policy
+- admission, overload, retry, and quota policy
 - runtime timeout and transport policy
 - `log.level`
 
