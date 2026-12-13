@@ -1,6 +1,6 @@
 # Resilience, Rate Limits, and Quota
 
-This page owns the Impulse v0.7.6 fields and validation rules for `resilience`.
+This page owns the Impulse v0.7.10 fields and validation rules for `resilience`.
 For a concise composable example, see the
 [Configuration Reference](/docs/configuration/reference#rate-limiting-and-quota).
 Redis deployment and incident guidance belongs in
@@ -52,14 +52,16 @@ an eligible alternate backend and must satisfy the other retry rules.
 | **Field** | **Type** | **Required** | **Default** | **Meaning** |
 | --------- | -------- | ------------ | ----------- | ----------- |
 | `retry_budget.enabled` | boolean | No | `true` | Enforces retry-amplification limits. When false, retry eligibility still applies. |
-| `retry_budget.ratio_percent` | integer | No | `10` | Global retry allowance as a percentage of observed primary attempts; range `0..=100`. |
+| `retry_budget.ratio_percent` | integer | No | `10` | Global retry allowance as a percentage of primary attempts in the active fixed window; range `0..=100`. |
 | `retry_budget.per_route_ratio_percent` | map of string to integer | No | `{}` | Per-upstream-name overrides; every value must be `0..=100`. |
 
-The runtime counts primary attempts globally and per selected upstream. Both
-the global allowance and the selected upstream's allowance must admit a retry.
-Each allowance is calculated as `floor(primary_count × ratio / 100) + 1`, so a
-new runtime has one initial retry slot. Counters are in memory and reset when
-the resilience runtime is rebuilt or the process restarts.
+The runtime uses one fixed 10-second window for global and per-upstream primary
+attempt counters. The counters reset together when that window advances; they
+do not accumulate over the process lifetime. Both the global allowance and the
+selected upstream's allowance must admit a retry. Each allowance is calculated
+as `floor(primary_count × ratio / 100) + 1`, so a new window has one initial
+retry slot. Counters are in memory and reset when the resilience runtime is
+rebuilt or the process restarts.
 
 ## Circuit Breakers
 
@@ -137,14 +139,22 @@ instances.
 | `key` | string or `null` | Conditional | `null` | Request-key source. Forbidden for `route`, required for `tenant`, optional for `client` and `token`. |
 | `route_allowlist` | array of strings | No | `[]` | Upstream pool names to which the rule applies; empty means all upstreams. |
 | `idle_ttl_secs` | integer | No | `300` | Idle bucket lifetime; must be greater than zero. |
+| `missing_identity` | enum | No | `legacy_fallback` | Behavior when the selected identity is missing: `reject`, `skip`, `peer_ip`, or `legacy_fallback`. Invalid identities are always rejected. |
+| `max_identities` | integer | No | `1024` | Maximum identity buckets for this rule; must be greater than zero. Expired entries are reclaimed before capacity rejection. |
+| `overflow` | enum | No | `reject` | On capacity exhaustion after expiry cleanup, reject or skip this rule. `skip` continues with later rules. |
 
 The default key is `peer_ip` for `client` and `bearer_token` for `token`.
-`tenant` always requires an explicit configured key. For compatibility, if the
-selected identity is missing, scoped rules fall back in order to authority,
-path, then method.
+`tenant` always requires an explicit configured key. With the default
+`missing_identity: legacy_fallback`, a missing identity falls back in order to
+authority, path, then method. `reject` denies a missing identity; `skip` skips
+only that rule; `peer_ip` retries extraction using the directly connected peer
+address. Invalid identity values are rejected and never use the missing-value
+fallback.
 
-Each rule keeps at most 1,024 live buckets. If a new bucket cannot be allocated,
-the legacy scoped limiter fails open for that request. Non-route identity
+Each rule keeps at most `max_identities` buckets. When capacity is reached, the
+store first tries to reclaim entries idle longer than `idle_ttl_secs`. If no
+slot is available afterward, the default is to reject with a capacity-exhausted
+outcome; `overflow: skip` skips only the full rule. Non-route identity
 components are SHA-256 hashed in storage keys. Rule names must be unique and
 `route_allowlist` cannot contain empty values.
 
@@ -164,6 +174,10 @@ resilience:
 
 Scoped rules accept all request-key sources below. Distributed quota narrows
 them by selector dimension to prevent unrelated identities being mislabeled.
+The source prefix is matched without regard to case. Header names are
+normalized to lowercase; cookie and query names keep their configured spelling
+and match exactly. Query names and values are percent-decoded; repeated
+occurrences of the same decoded query name are invalid.
 
 | Source | Syntax | Scoped limits | Quota `tenant` | Quota `token` | Quota `client` |
 | --- | --- | --- | --- | --- | --- |

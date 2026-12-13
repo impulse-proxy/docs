@@ -1,6 +1,6 @@
 # Protocol Support
 
-This page describes the protocol behavior implemented by Impulse v0.7.6. It is
+This page describes the protocol behavior implemented by Impulse v0.7.10. It is
 a support contract, not a QUIC or HTTP tutorial. For protocol definitions, use
 the RFC links at the end of the page.
 
@@ -47,7 +47,7 @@ the current request or guarantee that a client switches protocols.
 
 The configurable limits below are documented fully in the
 [Configuration Reference](/docs/configuration/reference). Values shown are the
-v0.7.6 defaults.
+v0.7.10 defaults.
 
 | Configuration field | Default | Effect |
 | --- | ---: | --- |
@@ -56,7 +56,7 @@ v0.7.6 defaults.
 | `performance.quic_initial_max_stream_data` | `1000000` | Initial per-stream receive window in bytes |
 | `performance.quic_initial_max_streams_bidi` | `100` | Initial concurrent bidirectional-stream limit and request-stream guardrail |
 | `performance.quic_initial_max_streams_uni` | `100` | Initial concurrent unidirectional-stream limit |
-| `performance.max_active_connections` | `20000` | Maximum tracked QUIC connections per worker |
+| `performance.max_active_connections` | `20000` | Configured maximum for tracked QUIC connections; runtime may lower the effective cap per listener group to fit the process file-descriptor budget |
 | `performance.max_request_body_bytes` | `1000000` | Request-body limit; must not exceed the per-stream receive window |
 | `resilience.protocol.max_headers_count` | `128` | Maximum request-header count |
 | `resilience.protocol.max_headers_bytes` | `16384` | Maximum aggregate request-header bytes |
@@ -74,6 +74,12 @@ number of application bytes.
 Active QUIC connection migration is disabled. A client must establish a new
 connection after a network-path change rather than relying on Impulse to
 validate and migrate the existing path.
+
+The HTTP/3 worker is woken when an asynchronous response, authentication,
+cache, or body-frame result is ready; response completion does not intentionally
+wait for another client datagram or a periodic socket-read timeout. This applies
+to the current source implementation and does not change HTTP/3's experimental
+support status.
 
 ## Zero Round Trip Time (0-RTT) and Early Data
 

@@ -53,6 +53,13 @@ Asynchronous plugin duration series are emitted only when
 `false`. Plugin execution counts and active compiled-plugin counts remain
 available without detailed timing.
 
+Application file logging uses a bounded asynchronous queue, so logging does
+not wait on disk writes. Queue pressure, writer disconnection, or an oversized
+message can drop an application log record. Alert on
+`impulse_application_log_dropped_messages_total` and
+`impulse_application_log_write_failures_total`; audit records use a separate
+synchronous file handle.
+
 There are known stale observability artifacts in the source checkout: the
 runtime snapshot still advertises a `retries_hedges` dashboard, and the shipped
 retry/hedge Grafana dashboard plus Prometheus recording and alert rules still
@@ -103,7 +110,7 @@ Use this sequence:
 6. Use logs or traces for request-level detail, carrying forward the same
    canonical identities and reason value.
 
-For Impulse v0.7.6, the runtime snapshot reports observability contract version
+For Impulse v0.7.10, the runtime snapshot reports observability contract version
 `v1` and audit schema version `v1`. Treat a version change as a compatibility
 event for metrics consumers, runbooks, and audit consumers.
 

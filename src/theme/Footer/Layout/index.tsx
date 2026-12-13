@@ -16,8 +16,8 @@ export default function FooterLayout({style, links, copyright}: Props): ReactNod
               <BrandMark inverse />
               <span>Impulse</span>
             </Link>
-            <p>Open-source reverse proxy and edge runtime with production Pingora H1/H2 ingress and experimental HTTP/3.</p>
-            <span className="impulse-footer-status">Pre-GA · Controlled production rollout</span>
+            <p>Impulse is an open-source edge runtime for high-trust APIs. Production Pingora HTTP/1.1 and HTTP/2 ingress; HTTP/3 remains experimental.</p>
+            <span className="impulse-footer-status">Beta · Controlled production rollout</span>
           </div>
           <div className="impulse-footer-links">{links}</div>
         </div>

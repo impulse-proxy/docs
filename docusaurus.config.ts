@@ -6,7 +6,8 @@ import type * as Preset from '@docusaurus/preset-classic';
 
 const config: Config = {
   title: 'Impulse',
-  tagline: 'Open-source reverse proxy and edge runtime',
+  tagline: 'Open-source edge runtime for high-trust APIs',
+  favicon: 'favicon.svg',
   // Future flags, see https://docusaurus.io/docs/api/docusaurus-config#future
   future: {
     v4: true, // Improve compatibility with the upcoming Docusaurus v4
@@ -67,15 +68,15 @@ const config: Config = {
       title: 'Impulse',
       items: [
         {
+          to: '/architecture/overview',
+          label: 'Architecture',
+          position: 'left',
+        },
+        {
           type: 'docSidebar',
           sidebarId: 'docsSidebar',
           position: 'left',
           label: 'Docs',
-        },
-        {
-          to: '/architecture/overview',
-          label: 'Architecture',
-          position: 'left',
         },
         {
           href: 'https://impulse-proxy.github.io/',
@@ -101,18 +102,19 @@ const config: Config = {
       style: 'dark',
       links: [
         {
-          title: 'Explore',
+          title: 'Product',
           items: [
-            {label: 'Documentation', to: '/'},
             {label: 'Architecture', to: '/architecture/overview'},
-            {label: 'Quickstart', to: '/getting-started/quickstart'},
             {label: 'Production deployment', to: '/deployment/production'},
+            {label: 'Resilience controls', to: '/configuration/resilience'},
           ],
         },
         {
-          title: 'Reference',
+          title: 'Documentation',
           items: [
-            {label: 'Feature matrix', to: '/reference/status-and-limitations'},
+            {label: 'Quickstart', to: '/getting-started/quickstart'},
+            {label: 'Documentation home', to: '/'},
+            {label: 'Current runtime status', to: '/reference/status-and-limitations'},
             {label: 'Plugin build profiles', to: '/configuration/plugin-builds'},
             {label: 'Security model', to: '/concepts/security-model'},
           ],
@@ -126,7 +128,7 @@ const config: Config = {
           ],
         },
       ],
-      copyright: 'Open source under the Apache License 2.0. Production H1/H2 · Experimental H3.',
+      copyright: 'Open source under the Apache License 2.0. Production HTTP/1.1 + HTTP/2 · Experimental HTTP/3.',
     },
     prism: {
       theme: prismThemes.github,

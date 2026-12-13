@@ -37,7 +37,7 @@ healthy backend. A limit protects a resource; it is not a throughput target.
 | --- | --- | --- | --- |
 | File-descriptor limit | systemd `LimitNOFILE` or host service limit | No direct FD metric; `impulse_active_connections` provides only workload context | Process open-FD count and FD limit; socket counts by state |
 | UDP socket buffers | `performance.udp_recv_buffer_bytes`, `performance.udp_send_buffer_bytes` | `impulse_ingress_packets_total`, `impulse_ingress_queue_bytes`, `impulse_ingress_queue_drops`, `impulse_ingress_queue_drop_bytes` | Effective socket sizes, kernel UDP receive/send errors, interface drops |
-| Worker and shard count | `performance.worker_threads`, `performance.packet_shards_per_worker`, `performance.reuseport`, `performance.pin_workers` | `impulse_worker_requests_total`, `impulse_worker_ingress_packets_total`, `impulse_worker_requests_failure`, `impulse_worker_ingress_queue_drops` | CPU utilization by thread/core, scheduler pressure, IRQ distribution |
+| Worker and shard count | `performance.worker_threads`, `performance.packet_shards_per_worker`, `performance.reuseport`, `performance.pin_http3_workers` | `impulse_worker_requests_total`, `impulse_worker_ingress_packets_total`, `impulse_worker_requests_failure`, `impulse_worker_ingress_queue_drops` | CPU utilization by thread/core, scheduler pressure, IRQ distribution |
 | Connection capacity | `performance.max_active_connections`, `performance.new_connections_per_sec`, `performance.new_connections_burst` | `impulse_active_connections`, `impulse_connection_cap_rejects`, `impulse_ingress_rate_limited_total` | TCP connection count, QUIC client concurrency, FD count, CPU, memory |
 | Stream and request concurrency | QUIC stream limits, global/upstream/backend inflight limits, route caps | `impulse_overload_shed_by_reason_total`, `impulse_inflight_wait_admit_total`, `impulse_upstream_request_latency_ms`, `impulse_backend_timeouts` | Backend saturation, CPU, memory, and test-client completion rates |
 | Packet queues | `packet_shard_queue_capacity`, `packet_shard_queue_max_bytes` | `impulse_ingress_queue_bytes`, `impulse_ingress_queue_drops`, `impulse_worker_ingress_queue_drops` | Kernel/network drops and host memory |
@@ -100,12 +100,24 @@ before deciding which layer needs capacity.
 each UDP worker socket. More of any of these consumes threads and scheduling
 capacity; none guarantees higher throughput.
 
-When unset, `worker_threads` is detected from CPUs available to the data plane
-(including affinity and Linux cgroup CPU quota). Pingora's H1/H2 server thread
-count follows this value. Pingora's per-backend keep-alive pool limit is split
-across those workers and bounded by the process file-descriptor limit. Account
-for both downstream and upstream TCP/TLS sockets when sizing `LimitNOFILE`;
-the effective pool may be smaller than its configured idle connection limit.
+`worker_threads` is one global data-plane budget shared across every configured
+listener and protocol group. Each listener has a Pingora H1/H2 group; an
+`http3` listener also has an HTTP/3 dispatcher and its packet-shard threads.
+Those execution threads all count toward the budget. An explicit value must be
+large enough for the configured topology.
+
+When unset, the budget is sized from the CPUs available to the data plane and
+capped by the process file-descriptor limit. CPU affinity and Linux cgroup CPU
+quota affect available parallelism. Pingora worker count is the portion of the
+global budget left after accounting for the other listener/protocol execution
+units; it does not simply equal `worker_threads`. The Pingora keep-alive pool is
+divided across Pingora workers and bounded by the descriptor budget. Account for
+both downstream and upstream TCP/TLS sockets when sizing `LimitNOFILE`; the
+effective pool may be smaller than its configured idle connection limit.
+
+`performance.pin_http3_workers` defaults to `false`. When enabled, it pins both
+HTTP/3 and Pingora data-plane workers to their assigned CPUs; the older
+`pin_workers` name remains an accepted configuration alias.
 
 Choose a baseline that leaves CPU for the kernel, control plane, TLS, metrics,
 logging/tracing, and co-located agents. Do not assume one worker per logical CPU
@@ -133,7 +145,7 @@ These controls protect different scopes and should be sized together:
 | Boundary | Fields | Interpretation |
 | --- | --- | --- |
 | New QUIC connection rate | `performance.new_connections_per_sec`, `performance.new_connections_burst` | Token bucket for unknown Initial packets; existing connections are not charged |
-| Active native connections | `performance.max_active_connections` | Hard tracked-QUIC-connection cap per worker |
+| Active QUIC connections | `performance.max_active_connections` | Configured cap; the runtime may lower the effective limit per listener group to fit its file-descriptor budget |
 | QUIC flow control | `performance.quic_initial_max_data`, `performance.quic_initial_max_stream_data` | Advertised connection and stream byte windows |
 | QUIC stream count | `performance.quic_initial_max_streams_bidi`, `performance.quic_initial_max_streams_uni` | Advertised stream concurrency; bidirectional value also bounds the request-stream map |
 | Request concurrency | `performance.global_inflight_limit`, `performance.per_upstream_inflight_limit`, `performance.per_backend_inflight_limit` | Admission and transport protection at successively narrower scopes |
@@ -154,9 +166,10 @@ HTTP/3 connection-admission buckets are per data-plane worker by default, so
 with `N` workers the aggregate configured rate and burst can reach `N` times
 the per-worker values. Set
 `performance.connection_rate_limit_exact_global: true` for one shared exact
-bucket. This multiplication applies to HTTP/3 Initial packets; HTTP/1.1 and
-HTTP/2 admission is unaffected. Scoped request-rate rules keep their shared
-per-rule budgets.
+bucket. This multiplication applies only to HTTP/3 Initial packets; it is
+separate from request overload admission, which applies to HTTP/3 and Pingora
+HTTP/1.1/HTTP/2 traffic. Scoped request-rate rules keep their shared per-rule
+budgets.
 
 Before increasing concurrency, verify that CPU and memory retain headroom,
 backend latency does not collapse, timeouts and passive health failures stay

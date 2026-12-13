@@ -1,7 +1,7 @@
 # Installation
 
 This page answers one question: **how do I install Impulse correctly on a
-host?** Build the Debian package from a reviewed source tag for Linux
+host?** Build the Debian package from a reviewed source checkout for Linux
 deployment; build the binary directly when you need a development installation.
 
 The repository's production packaging targets Linux, and CI runs on Ubuntu.
@@ -13,14 +13,15 @@ Use an unprivileged service account and a port above `1024`, or grant only
 
 The repository includes a Debian package builder for `amd64` and `arm64`. The
 checkout has no release-publication workflow, so public `.deb` availability is
-unresolved. Build the package from a v0.7.6 source checkout:
+unresolved. Build the package from the source snapshot documented here
+(`77759659`); the package version defaults to `0.7.10`:
 
 ```bash
-./packaging/deb/make-deb.sh --version 0.7.6 --arch amd64 --no-start
+./packaging/deb/make-deb.sh --version 0.7.10 --arch amd64 --no-start
 ```
 
 The output is named `impulse_<version>_<architecture>.deb`; for example,
-`impulse_0.7.6_amd64.deb`. Set `--arch arm64` to produce the arm64 package.
+`impulse_0.7.10_amd64.deb`. Set `--arch arm64` to produce the arm64 package.
 The package script builds the binary unless `--skip-build` is supplied.
 
 Install the generated file:
@@ -84,8 +85,9 @@ brew install cmake ninja pkg-config rust
 Clone and build once:
 
 ```bash
-git clone --branch v0.7.6 --depth 1 https://github.com/impulse-proxy/impulse.git
+git clone https://github.com/impulse-proxy/impulse.git
 cd impulse
+git checkout 77759659
 cargo build --release --locked -p impulse --bin impulse
 ```
 

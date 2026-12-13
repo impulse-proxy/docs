@@ -13,7 +13,7 @@ dependencies. It does not make configuration that requires the plugin a no-op.
 ### Full compatibility build
 
 The default build includes every plugin and preserves the behavior of a normal
-v0.7 installation:
+v0.7.10 installation:
 
 ```bash
 cargo build --release --locked -p impulse --bin impulse
@@ -94,7 +94,7 @@ missing plugin kind and the configuration location that required it.
 
 Impulse never silently ignores configuration because a build feature is
 missing. Use the full build when one binary must accept arbitrary supported
-v0.7 configurations.
+v0.7.10 configurations.
 
 ## Empty Plans
 

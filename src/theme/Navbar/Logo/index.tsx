@@ -8,7 +8,7 @@ export default function NavbarLogo(): ReactNode {
     <Link className="navbar__brand impulse-navbar-brand" to="/" aria-label="Impulse documentation home">
       <BrandMark />
       <span className="navbar__title">Impulse</span>
-      <span className="impulse-maturity-badge">Pre-GA</span>
+      <span className="impulse-maturity-badge">Beta</span>
     </Link>
   );
 }

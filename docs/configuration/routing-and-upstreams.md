@@ -1,6 +1,6 @@
 # Routing and Upstreams
 
-This page owns the Impulse v0.7.6 fields and validation rules for routes,
+This page owns the Impulse v0.7.10 fields and validation rules for routes,
 upstreams, backends, health checks, and load balancing. For concise composable
 examples, see the [Configuration Reference](/docs/configuration/reference#routes-and-upstreams).
 
@@ -23,7 +23,7 @@ name used by routing, metrics, runtime views, and policies such as brownout
 | `tls` | object or `null` | No | `null` | Complete per-upstream TLS override. `null` inherits `upstream_tls`. |
 
 Upstream names must be non-empty. The top-level `load_balancing` field is not
-a fallback in v0.7.6; each upstream either configures its own policy or uses
+a fallback in v0.7.10; each upstream either configures its own policy or uses
 `round-robin`.
 
 ## Route Matching
@@ -104,15 +104,17 @@ an unhealthy backend.
 
 ## Request-Key Sources
 
-Request-key specifications are trimmed and normalized to lowercase. A
+Request-key specifications are trimmed. The source name is matched without
+regard to case. Header selector names are normalized to lowercase; cookie and
+query selector names retain their configured spelling and match exactly. A
 `header`, `cookie`, or `query` source must include a non-empty name after the
 colon.
 
 | Accepted value | Meaning |
 | -------------- | ------- |
 | `header:<name>` | Value of the named request header. Header names are case-insensitive. |
-| `cookie:<name>` | Value of the named cookie from the `Cookie` header. Cookie-name comparison is case-insensitive. |
-| `query:<name>` | Value of the named query parameter. Parameter-name comparison is case-insensitive. |
+| `cookie:<name>` | Value of the named cookie from the `Cookie` header. Cookie-name comparison is case-sensitive. |
+| `query:<name>` | Value of the named query parameter. Parameter-name comparison is case-sensitive after percent-decoding. |
 | `path` | Request path without the query string. |
 | `authority` | Request authority. |
 | `method` | Uppercase HTTP method. |
@@ -120,7 +122,7 @@ colon.
 | `peer_ip`, `client_ip` | Aliases for the connected client IP when that value is available to the selector. |
 | `bearer_token` | Token from a case-insensitive `Bearer` scheme in the `Authorization` header. |
 
-In the v0.7.6 backend-selection path, the client socket address is not supplied
+In the v0.7.10 backend-selection path, the client socket address is not supplied
 to the request-key resolver. Consequently, `peer_ip` and `client_ip` are
 accepted configuration values but fall through to the default key during
 backend selection. They remain usable by policy selectors that supply a client

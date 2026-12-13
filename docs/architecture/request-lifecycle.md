@@ -102,6 +102,11 @@ outcome semantics. The outcome layer owns route/backend metrics, pool request
 accounting, passive health feedback, retry telemetry, and canonical reason
 mapping.
 
+Passive health feedback counts backend-side, connect, and timeout failures.
+Client-originated Pingora disconnects and local file-descriptor exhaustion do
+not mark a backend unhealthy. A client disconnect still counts as a backend
+failure when the backend request or body timeout had already elapsed.
+
 Adapters provide protocol-specific facts but must not independently redefine
 what the terminal result means.
 

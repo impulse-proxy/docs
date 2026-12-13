@@ -1,6 +1,6 @@
 # Control API Reference
 
-This page is the authority for Impulse v0.7.6 Control API endpoints, roles,
+This page is the authority for Impulse v0.7.10 Control API endpoints, roles,
 request fields, response fields, and HTTP status semantics.
 
 ## Open These First

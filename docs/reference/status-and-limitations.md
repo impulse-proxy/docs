@@ -1,8 +1,11 @@
 # Feature and Limitation Matrix
 
-This is the canonical capability summary for Impulse v0.7.6. Impulse is pre-GA
-software intended for controlled production rollout. Pingora HTTP/1.1 and
-HTTP/2 are the production ingress path; HTTP/3 remains experimental.
+This is the canonical capability summary for the current Impulse source at
+package version `0.7.10`. It includes post-tag changes listed under `Unreleased`
+in the product changelog; those changes are not necessarily in the `v0.7.10`
+tag. Impulse is Beta software intended for controlled production rollout.
+Pingora HTTP/1.1 and HTTP/2 are the production ingress path; HTTP/3 remains
+experimental.
 
 | Status | Meaning |
 | --- | --- |
@@ -10,9 +13,9 @@ HTTP/2 are the production ingress path; HTTP/3 remains experimental.
 | **Experimental** | Available for evaluation but outside the production support boundary. |
 | **Partial** | Implemented only for the named modes or protocol pairs. |
 | **Build-selected** | Available only when its Cargo feature is compiled into the binary. |
-| **Not available** | No first-class v0.7 implementation. |
+| **Not available** | No first-class implementation in this v0.7.10 source snapshot. |
 
-| Area | Capability | Status | v0.7.6 boundary |
+| Area | Capability | Status | Current source boundary |
 | --- | --- | --- | --- |
 | Ingress | HTTP/1.1 and HTTP/2 | **Supported** | Pingora over TLS/TCP. Cleartext HTTP/1.1 and h2c ingress are not available. |
 | Ingress | HTTP/3 | **Experimental** | QUIC with TLS 1.3 over UDP. Uses the shared runtime but must be evaluated independently. |
@@ -24,10 +27,11 @@ HTTP/2 are the production ingress path; HTTP/3 remains experimental.
 | Routing | Host, path-prefix, and method | **Supported** | Exact or leading-wildcard host, segment-aware path prefix, normalized method, and deterministic precedence. Header/query/cookie route matching is not available. |
 | Load balancing | Backend selection | **Supported** | Round-robin, random, consistent hash, least connections, latency aware, and sticky CID. Custom weights are not accepted by least-connections or latency-aware strategies. |
 | Discovery and health | DNS and backend readiness | **Partial** | DNS refresh, last-known-good membership, active/passive health, thresholds, and cooldowns are supported. xDS, Consul, and Kubernetes-native discovery are not available. |
+| Capacity | Tracked QUIC connections | **Supported** | `performance.max_active_connections` defaults to `20000`; the runtime can lower the effective cap per listener group to fit the process file-descriptor budget. |
 | Authentication | API keys | **Build-selected** | Per-upstream header authentication through `api-key-auth`. Keys are configured values, not dynamic identities. |
 | Authentication | JWT and JWKS | **Build-selected** | `HS256`, `RS256`, and `ES256`, static keys or direct JWKS URL, issuer/audience checks, and required scopes/roles through `jwt-auth`. No generic policy language. |
 | Authentication | External authorization | **Build-selected** | Generic HTTP decisions and OIDC discovery/introspection through `external-auth`. No browser login, SSO, or session management. |
-| Admission | Connection and request rate limits | **Build-selected** | HTTP/3 connection token buckets are per worker by default; `performance.connection_rate_limit_exact_global: true` selects one shared bucket. HTTP/1.1 and HTTP/2 admission is unaffected. Scoped request buckets and distributed quota are separate features. Core inflight, queue, body, and overload protection remain host-owned. |
+| Admission | Connection and request rate limits | **Build-selected** | The per-worker connection-rate token bucket applies to new HTTP/3 connections only; exact global sharing is available through `performance.connection_rate_limit_exact_global`. This is separate from request overload admission, which applies to HTTP/3 and Pingora HTTP/1.1/HTTP/2. Scoped request buckets and distributed quota are separate features. Core inflight, queue, body, and overload protection remain active independently of optional plugins. |
 | Caching | Response cache | **Build-selected** | Shared H1/H2/H3 eligibility and key policy with bounded in-memory storage. No disk or distributed cache. Authorization, cookies, bodies, private responses, and unsupported `Vary` values bypass caching. |
 | Compression | Response compression | **Build-selected** | Shared negotiated streaming gzip for eligible H1/H2/H3 responses. Brotli and Zstandard are not available. |
 | TLS | Downstream TLS and mTLS | **Supported** | Default and exact-SNI identities with optional or required client certificates on Pingora and HTTP/3. No CRL or OCSP validation. |
@@ -53,7 +57,7 @@ Exact behavior belongs in the focused references:
 - [Reload and Drain](/docs/operations/reload-and-drain)
 - [Production Deployment](/docs/deployment/production)
 
-## Upgrade to v0.7.6
+## Legacy upgrade note: v0.7.5 to v0.7.6
 
 Before upgrading, remove the `resilience.hedging` block from every
 configuration, including blocks with `enabled: false`. Hedging was not
@@ -70,6 +74,8 @@ queries the removed watchdog restart-hook metric. These names and queries do
 not mean the features or metrics are supported; treat them as source cleanup
 follow-ups and update or remove those artifacts before relying on them.
 
-Release changes are recorded in the repository `CHANGELOG.md`. Tags
-`v0.7.0` through `v0.7.6` exist in the reviewed source checkout. Public GitHub
-Release assets were not confirmed, so package publication remains unresolved.
+Release changes are recorded in the product repository's `CHANGELOG.md`. The
+reviewed source contains tags through `v0.7.10`; this checkout is 18 commits
+past that tag. Public GitHub Release assets and package publication were not
+confirmed. Check the changelog and release page before treating post-tag source
+changes as part of a published binary.

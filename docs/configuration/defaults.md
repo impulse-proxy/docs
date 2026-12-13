@@ -31,15 +31,16 @@ Examples:
 
 The following top-level and structural fields are still required and do not have a default:
 
-- `listen`
+- either `listen` or a non-empty `listeners` list
 - `upstream`
 - `upstream.<name>.route`
 - `upstream.<name>.backends`
 - `upstream.<name>.backends[].id`
 - `upstream.<name>.backends[].address`
 
-`listeners` is optional and defaults to `[]`, but if `listeners[]` is non-empty it overrides the top-level `listen` block at runtime.
-Every effective listener must still configure a complete TLS identity through
+`listeners` defaults to `[]`. When non-empty, it replaces the legacy `listen`
+block, and the legacy block may be omitted. Every effective listener must still
+configure a complete TLS identity through
 `tls.cert` plus `tls.key`, or through at least one `tls.certificates[]` entry.
 
 ## Top-Level Defaults
@@ -48,7 +49,7 @@ Every effective listener must still configure a complete TLS identity through
 | --- | --- | --- |
 | `version` | `1` | Current schema version |
 | `listeners` | `[]` | Optional multi-listener override |
-| `load_balancing` | `null` | Accepted and validated, but not applied as a v0.7.6 runtime fallback |
+| `load_balancing` | `null` | No top-level balancing fallback; configure balancing under each upstream |
 | `upstream_tls` | object defaults | See [Upstream TLS Defaults](#upstream-tls-defaults) |
 | `secrets` | object defaults | No default provider and an empty provider map |
 | `log` | object defaults | See [Log Defaults](#log-defaults) |
@@ -107,6 +108,12 @@ These defaults apply to the top-level `upstream_tls` block and to per-upstream `
 | `upstream.<name>.cache.max_ttl_secs` | `300` | Maximum origin freshness when cache is enabled |
 | `upstream.<name>.tls` | `null` | Uses global `upstream_tls` unless an override block is set |
 
+The cache's `max_ttl_secs` is a local upper bound; it does not make an already
+stale origin response fresh. Freshness accounts for the greater of the
+`Age` header and apparent age derived from `Date`. `Expires` is evaluated
+relative to `Date` when present. Already-stale responses and malformed or
+duplicate freshness headers used in these calculations are not cached.
+
 ### Route Defaults
 
 | Field | Default | Notes |
@@ -147,6 +154,13 @@ These apply when a backend provides a `health_check` object and omits individual
 | `log.access.mode` | `errors_only` | Successful request access lines are off by default; errors still produce access records |
 | `log.access.sample_ratio` | `0.01` | Fraction of successful requests logged when mode is `sampled`; range `0.0`–`1.0` |
 
+File logging is asynchronous: messages are enqueued without waiting for disk
+I/O. Its bounded queue holds 1,024 messages; queue-full or disconnected-writer
+conditions and messages larger than 64 KiB can be dropped. Monitor
+`impulse_application_log_dropped_messages_total` and
+`impulse_application_log_write_failures_total` on the metrics endpoint. Audit
+records written to the application log use a separate synchronous handle.
+
 `log.access.mode` also accepts `sampled` and `full`. The sample ratio applies
 only in `sampled` mode.
 
@@ -154,13 +168,13 @@ only in `sampled` mode.
 
 | Field | Default | Notes |
 | --- | --- | --- |
-| `performance.worker_threads` | detected CPU count | Uses available parallelism, capped by Linux cgroup CPU quota when present; minimum is `1` |
+| `performance.worker_threads` | detected CPU count | One global data-plane budget shared across listener/protocol groups; automatic sizing uses available parallelism and is capped by the file-descriptor limit |
 | `performance.control_plane_threads` | `2` | Tokio control-plane worker count |
 | `performance.packet_shards_per_worker` | `1` | Preserves single-loop packet processing by default |
 | `performance.packet_shard_queue_capacity` | `2048` | Bounded queue depth per shard |
 | `performance.packet_shard_queue_max_bytes` | `67108864` | 64 MiB queued-byte cap per shard |
 | `performance.reuseport` | `true` | Multi-socket reuse is enabled by default |
-| `performance.pin_http3_workers` | `false` | HTTP/3 worker CPU pinning is off; `pin_workers` remains an accepted YAML alias |
+| `performance.pin_http3_workers` | `false` | CPU pinning for data-plane workers is off; when enabled, Pingora and HTTP/3 workers are pinned. `pin_workers` remains an accepted YAML alias |
 | `performance.global_inflight_limit` | `4096` | Global request concurrency cap |
 | `performance.per_upstream_inflight_limit` | `1024` | Per-upstream concurrency cap |
 | `performance.inflight_acquire_wait_ms` | `0` | No micro-wait before shedding |
@@ -183,7 +197,7 @@ only in `sampled` mode.
 | `performance.connection_rate_limit_exact_global` | `false` | HTTP/3 connection-rate limits use per-worker buckets unless exact global sharing is enabled |
 | `performance.new_connections_per_sec` | `2000` | Token-bucket steady refill rate |
 | `performance.new_connections_burst` | `500` | Token-bucket burst size |
-| `performance.max_active_connections` | `20000` | Hard active connection cap |
+| `performance.max_active_connections` | `20000` | Configured active-connection cap; runtime may lower it per listener group to fit the process file-descriptor budget |
 | `performance.quic_max_idle_timeout_ms` | `5000` | QUIC idle timeout |
 | `performance.quic_initial_max_data` | `10000000` | QUIC connection flow-control window |
 | `performance.quic_initial_max_stream_data` | `1000000` | QUIC stream flow-control window |
@@ -255,7 +269,7 @@ only in `sampled` mode.
 | Field | Default | Notes |
 | --- | --- | --- |
 | `resilience.retry_budget.enabled` | `true` | Retry budget enforcement on by default |
-| `resilience.retry_budget.ratio_percent` | `10` | Retry budget ratio |
+| `resilience.retry_budget.ratio_percent` | `10` | Global retry budget ratio, evaluated in the shared fixed 10-second window |
 | `resilience.retry_budget.per_route_ratio_percent` | `{}` | No per-route overrides by default |
 
 ### Brownout

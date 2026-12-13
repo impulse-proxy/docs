@@ -1,6 +1,6 @@
 # Metrics Reference
 
-This page is the authority for metric families emitted by Impulse v0.7.6. It
+This page is the authority for metric families emitted by Impulse v0.7.10. It
 records each family's Prometheus exposition type, labels, unit, and meaning.
 
 ## Endpoint and Exposition
@@ -23,9 +23,9 @@ Unix epoch.
 
 | Metric | Type | Labels | Unit | Meaning |
 | --- | --- | --- | --- | --- |
-| `impulse_requests_total` | counter | — | requests | Requests seen by the proxy. |
-| `impulse_requests_success` | counter | — | requests | Successful upstream responses. |
-| `impulse_requests_failure` | counter | — | requests | Failed requests. |
+| `impulse_requests_total` | counter | — | requests | Requests seen on Pingora HTTP/1.1/HTTP/2 and HTTP/3 ingress. |
+| `impulse_requests_success` | counter | — | requests | Successful upstream responses across Pingora HTTP/1.1/HTTP/2 and HTTP/3. |
+| `impulse_requests_failure` | counter | — | requests | Failed requests across Pingora HTTP/1.1/HTTP/2 and HTTP/3. |
 | `impulse_request_validation_rejects` | counter | — | requests | Requests rejected by protocol validation. |
 | `impulse_policy_denied` | counter | — | requests | Requests denied by runtime method/path policy. |
 | `impulse_external_auth_allowed` | counter | — | decisions | Requests explicitly allowed by external authorization. |
@@ -33,6 +33,12 @@ Unix epoch.
 | `impulse_external_auth_timeout` | counter | — | decisions | External-authorization decisions that timed out. |
 | `impulse_external_auth_error` | counter | — | decisions | External-authorization transport or execution failures. |
 | `impulse_request_rate_limited` | counter | — | requests | Requests rejected by scoped rate limits. |
+| `impulse_scoped_rate_limit_outcomes_total` | counter | `outcome` | evaluations | Scoped rate-limit outcomes by bounded result. |
+
+Scoped rate-limit `outcome` values are `allowed`, `bucket_exhausted`,
+`identity_capacity_exhausted`, `overflow_skipped`, `internal_failure`,
+`missing_identity`, and `invalid_identity`. Identity values are not metric
+labels.
 
 The three unlabeled request-total families are coarse compatibility aggregates.
 They remain current and are not deprecated, but they do not identify an
@@ -79,21 +85,24 @@ never select a pool use `route="unrouted"`.
 
 The sampling interval comes from `IMPULSE_ROUTE_LATENCY_SAMPLE_EVERY` and
 defaults to `1`. The three percentile series are gauge-like current values, but
-the v0.7.6 renderer emits no Prometheus `# TYPE` declaration for them; consumers
+the v0.7.10 renderer emits no Prometheus `# TYPE` declaration for them; consumers
 therefore parse them as `untyped`.
 
 ## Worker Metrics
 
-`worker` is a process-local label in the form `worker-<zero-based-index>`.
+Worker metrics carry `worker`, `listener`, and `protocol` labels. `worker` is a
+process-local identity such as `worker-0`; `listener` identifies the listener
+group (or `control` for control-plane work); `protocol` is `http3`,
+`http1+http2`, or `control`.
 
 | Metric | Type | Labels | Unit | Meaning |
 | --- | --- | --- | --- | --- |
-| `impulse_worker_requests_total` | counter | `worker` | requests | Requests handled by each worker. |
-| `impulse_worker_requests_success` | counter | `worker` | requests | Successful requests by worker. |
-| `impulse_worker_requests_failure` | counter | `worker` | requests | Failed requests by worker. |
-| `impulse_worker_ingress_packets_total` | counter | `worker` | packets | UDP ingress packets processed by worker. |
-| `impulse_worker_ingress_queue_drops` | counter | `worker` | packets | Ingress packets dropped from full shard queues by worker. |
-| `impulse_worker_ingress_queue_drop_bytes` | counter | `worker` | bytes | Bytes in worker-attributed ingress queue drops. |
+| `impulse_worker_requests_total` | counter | `worker`, `listener`, `protocol` | requests | Requests handled by each worker identity. |
+| `impulse_worker_requests_success` | counter | `worker`, `listener`, `protocol` | requests | Successful requests by worker identity. |
+| `impulse_worker_requests_failure` | counter | `worker`, `listener`, `protocol` | requests | Failed requests by worker identity. |
+| `impulse_worker_ingress_packets_total` | counter | `worker`, `listener`, `protocol` | packets | UDP ingress packets processed by HTTP/3 workers. |
+| `impulse_worker_ingress_queue_drops` | counter | `worker`, `listener`, `protocol` | packets | Ingress packets dropped from full shard queues by worker identity. |
+| `impulse_worker_ingress_queue_drop_bytes` | counter | `worker`, `listener`, `protocol` | bytes | Bytes in worker-attributed ingress queue drops. |
 
 ## Early Data, Health, and Backend Errors
 
@@ -347,6 +356,8 @@ label. State values are `never_fetched`, `fresh`, `stale`,
 | `impulse_control_api_connection_limit_drops` | counter | — | connections | Control API connections dropped by its maximum-connection limiter. |
 | `impulse_control_api_audit_event_drops` | counter | — | events | Administrative audit records dropped before persistence. |
 | `impulse_control_api_audit_write_failures` | counter | — | failures | Audit-sink open or write failures. |
+| `impulse_application_log_dropped_messages_total` | counter | — | messages | Application file-log messages dropped by the bounded queue or writer. |
+| `impulse_application_log_write_failures_total` | counter | — | failures | Application file-log write or flush failures. |
 | `impulse_watchdog_restart_requests` | counter | — | requests | Restart requests made by the watchdog. |
 | `impulse_watchdog_degraded_windows` | counter | — | windows | Watchdog evaluation windows classified as degraded. |
 | `impulse_runtime_panics` | counter | — | panics | Runtime task panics observed. |

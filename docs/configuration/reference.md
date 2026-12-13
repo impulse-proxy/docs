@@ -1,6 +1,6 @@
 # Configuration Reference
 
-Impulse v0.7 accepts YAML schema version `1` and rejects unknown fields. This
+Impulse v0.7.10 accepts YAML schema version `1` and rejects unknown fields. This
 page provides concise configuration patterns; each linked topic page owns the
 field definitions, defaults, and validation rules for that area.
 
@@ -10,9 +10,10 @@ secret files, hostnames, and addresses for your environment.
 
 ## Listeners and TLS
 
-Every configuration requires `listen`, at least one upstream, and a complete
-downstream TLS identity. A listener serves production HTTP/1.1 and HTTP/2
-through Pingora and experimental HTTP/3 on the same bind address and port.
+Every configuration requires either a legacy `listen` block or a non-empty
+`listeners` list, at least one upstream, and a complete downstream TLS
+identity. An `http3` listener serves production HTTP/1.1 and HTTP/2 through
+Pingora and experimental HTTP/3 on the same bind address and port.
 
 ```yaml
 version: 1
@@ -38,8 +39,9 @@ Backend `protocol` defaults to `auto`: TLS backends negotiate HTTP/2 or
 HTTP/1.1; explicit `http1` or `http2` values select a version. The address
 scheme independently controls upstream TLS.
 
-Use `listeners` for multiple binds, `listen.tls.certificates` for exact-SNI
-identities, and `listen.tls.client_auth` for downstream mutual TLS. Backend
+Use `listeners` for multiple binds or to omit the legacy `listen` block.
+Configure exact-SNI identities and downstream mutual TLS under each effective
+listener's `tls` fields. Backend
 trust and client certificates belong to `upstream_tls` or an upstream-specific
 `tls` block.
 

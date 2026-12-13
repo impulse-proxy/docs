@@ -5,11 +5,13 @@ slug: /
 sidebar_position: 1
 ---
 
-Impulse v0.7.6 is a pre-GA reverse proxy for controlled production rollout.
-Pingora serves production HTTP/1.1 and HTTP/2 traffic. HTTP/3 is available
-through a separate experimental ingress. All paths share routing and policy
-services, runtime generations, and observability; backend selection and
-upstream exchange follow the protocol-specific paths.
+Impulse is a Beta edge runtime for controlled production rollout. This guide
+describes source snapshot `77759659` (package version `0.7.10`). It includes
+changes listed under `Unreleased` in the product changelog, so its behavior may
+differ from the `v0.7.10` tag.
+Pingora serves production HTTP/1.1 and HTTP/2 traffic, while HTTP/3 remains
+experimental. The ingress paths share routing, policy, runtime generations, and
+observability, with protocol-specific backend selection and exchange paths.
 
 | Ingress | Status | Runtime |
 | --- | --- | --- |
@@ -31,4 +33,4 @@ expanding traffic.
 | Check support boundaries or product vocabulary | [Feature and Limitation Matrix](/docs/reference/status-and-limitations) and [Terminology](/docs/reference/terminology) |
 
 The [Feature and Limitation Matrix](/docs/reference/status-and-limitations) is the
-canonical support boundary for this release.
+canonical support boundary for this source snapshot.

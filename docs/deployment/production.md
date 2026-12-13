@@ -1,6 +1,6 @@
 # Production Deployment
 
-Impulse v0.7 is pre-GA software for controlled production rollout. Run it as a
+Impulse v0.7.10 is Beta software for controlled production rollout. Run it as a
 pool behind a traffic manager, canary every change, and keep one previous binary
 and configuration available. HTTP/1.1 and HTTP/2 ingress through Pingora are
 the production path; HTTP/3 remains experimental.
@@ -78,7 +78,7 @@ frequently changed fleets.
 
 ### Full Compatibility Deployment
 
-The default build includes all v0.7 plugin kinds. It does not activate them
+The default build includes all v0.7.10 plugin kinds. It does not activate them
 unless configuration requires them.
 
 ```bash
