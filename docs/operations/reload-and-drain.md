@@ -60,6 +60,17 @@ Plan a drain-aware restart or node replacement for changes such as:
 
 These changes should be rejected during activation planning, not partially applied.
 
+## Listener Group Replacement
+
+Changes to worker count, packet shards, worker pinning, UDP buffers, or
+`reuseport` can require a replacement listener group. Impulse stages the new
+group on the same address while the old group continues serving, then retires
+and drains the old group. This in-place replacement requires `reuseport: true`
+in both the active and candidate configurations. If either configuration has
+`reuseport: false`, Impulse cannot replace the group in place and keeps the old
+topology. Listener removal and bind-address or port changes are rejected;
+new listeners are bind-probed during preflight.
+
 ## Legacy Runtime Reload Shortcut
 
 `POST /admin/runtime/reload` still exists, but it is a compatibility shortcut.
