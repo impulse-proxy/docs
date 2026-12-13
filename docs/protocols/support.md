@@ -1,6 +1,6 @@
 # Protocol Support
 
-This page describes the protocol behavior implemented by Impulse v0.7.10. It is
+This page describes the protocol behavior implemented by Impulse 0.7.10. It is
 a support contract, not a QUIC or HTTP tutorial. For protocol definitions, use
 the RFC links at the end of the page.
 
@@ -47,7 +47,7 @@ the current request or guarantee that a client switches protocols.
 
 The configurable limits below are documented fully in the
 [Configuration Reference](/docs/configuration/reference). Values shown are the
-v0.7.10 defaults.
+0.7.10 defaults.
 
 | Configuration field | Default | Effect |
 | --- | ---: | --- |
@@ -56,7 +56,7 @@ v0.7.10 defaults.
 | `performance.quic_initial_max_stream_data` | `1000000` | Initial per-stream receive window in bytes |
 | `performance.quic_initial_max_streams_bidi` | `100` | Initial concurrent bidirectional-stream limit and request-stream guardrail |
 | `performance.quic_initial_max_streams_uni` | `100` | Initial concurrent unidirectional-stream limit |
-| `performance.max_active_connections` | `20000` | Configured maximum for tracked QUIC connections; runtime may lower the effective cap per listener group to fit the process file-descriptor budget |
+| `performance.max_active_connections` | `20000` | Active-connection cap for each listener group, enforced on Pingora TCP connections and on tracked QUIC connections; runtime may lower the effective cap per listener group to fit the process file-descriptor budget |
 | `performance.max_request_body_bytes` | `1000000` | Request-body limit; must not exceed the per-stream receive window |
 | `resilience.protocol.max_headers_count` | `128` | Maximum request-header count |
 | `resilience.protocol.max_headers_bytes` | `16384` | Maximum aggregate request-header bytes |
@@ -65,6 +65,14 @@ Impulse also sets the QUIC send and receive UDP payload size to 1,350 bytes.
 New QUIC connections are subject to the configured connection-rate token bucket
 and active-connection cap. Existing connection traffic is not charged against
 the new-connection token bucket.
+
+The same connection controls apply to the Pingora TCP ingress. Each accepted
+TCP connection runs the listener's connection-rate plan, and a listener's
+Pingora service refuses a new connection once it holds
+`max_active_connections` open connections. The Pingora count covers all
+Pingora workers of the listener; the HTTP/3 count is kept by each HTTP/3
+packet worker's connection registry. Refusals on either path increment
+`impulse_connection_cap_rejects`.
 
 Request and response body limits, buffering limits, header checks, timeouts,
 admission limits, and drain deadlines apply in addition to QUIC flow control.
@@ -76,10 +84,13 @@ connection after a network-path change rather than relying on Impulse to
 validate and migrate the existing path.
 
 The HTTP/3 worker is woken when an asynchronous response, authentication,
-cache, or body-frame result is ready; response completion does not intentionally
-wait for another client datagram or a periodic socket-read timeout. This applies
-to the current source implementation and does not change HTTP/3's experimental
-support status.
+quota, cache, or body-frame result is ready; response completion does not
+intentionally wait for another client datagram or a periodic socket-read
+timeout. This wake-up behavior applies on Unix targets. Non-Unix targets keep
+the earlier worker loop, which repeatedly performs a blocking socket read with
+a timeout, so a ready response can wait for the next datagram or that timeout.
+Neither loop changes HTTP/3's experimental support status. See
+[HTTP/3 Packet Workers](/docs/architecture/overview#http3-packet-workers).
 
 ## Zero Round Trip Time (0-RTT) and Early Data
 
@@ -92,11 +103,20 @@ resilience:
     early_data_safe_methods: [GET, HEAD]
 ```
 
-When the QUIC/TLS layer reports a request as early data, Impulse accepts it only
-when `allow_0rtt` is true and the normalized method is in
-`early_data_safe_methods`. Configuration validation permits only `GET` and
-`HEAD` in that list when 0-RTT is enabled. A request that fails the policy is
-rejected with `425 Too Early` and is not routed upstream.
+Early data applies only to the HTTP/3 ingress. When the QUIC/TLS layer reports
+a request as early data, Impulse accepts it only when `allow_0rtt` is true and
+the method is in `early_data_safe_methods`. Configuration validation permits
+only uppercase `GET` and `HEAD` in that list when 0-RTT is enabled. A request
+that fails the policy is rejected with `425 Too Early`. The check runs after
+header validation and before route resolution, so a rejected request is not
+routed, does not run authentication or rate-limit plugins, and is not sent
+upstream.
+
+`impulse_early_data_accepted` counts early-data requests admitted by the
+method policy. `impulse_early_data_rejected` counts early-data requests
+rejected by the method policy and early-data requests that failed header
+validation; a validation failure is answered with its validation status, not
+`425`.
 
 Enabling the policy does not make early data replay-safe and does not guarantee
 that a client session negotiates 0-RTT. Operators must ensure that every

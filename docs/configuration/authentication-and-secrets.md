@@ -1,6 +1,6 @@
 # Authentication and Secrets
 
-This page owns the Impulse v0.7.10 fields and validation rules for downstream
+This page owns the Impulse 0.7.10 fields and validation rules for downstream
 request authentication and secret-provider configuration. For a concise
 composable example, see the [Configuration Reference](/docs/configuration/reference#authentication-and-authorization).
 For trust boundaries and deployment posture, see the
@@ -35,7 +35,7 @@ Each named upstream accepts an optional `auth` object:
 
 When both `api_key` and `jwt` are configured, a request must pass both checks.
 `external_auth` cannot be combined with either local mechanism, or with
-`required_scopes` or `required_roles`, in v0.7.10. Authentication runs before the
+`required_scopes` or `required_roles`, in 0.7.10. Authentication runs before the
 request is dispatched to a backend.
 
 ## Application Programming Interface (API) Keys
@@ -224,7 +224,7 @@ collected from `scope` and `scp`; role values are collected from `roles` and
 strings. Matching is exact and case-sensitive. Empty required values are
 invalid.
 
-Impulse v0.7.10 has no arbitrary `required_claims` map. The required registered
+Impulse 0.7.10 has no arbitrary `required_claims` map. The required registered
 claim is `exp`; additional enforcement is limited to issuer, audience, scopes,
 and roles.
 
@@ -233,9 +233,19 @@ Missing or invalid local credentials, signatures, keys, or claims produce
 
 ## External Authorization
 
-External authorization is asynchronous and runs before backend dispatch. One
+External authorization runs before backend dispatch on every protocol. One
 provider may be configured per upstream. The provider uses a dedicated HTTP
 client and is not a member of the upstream backend pool.
+
+On HTTP/1.1 and HTTP/2, the external-auth call is awaited inside the request's
+own task. On HTTP/3, the call runs as a separate asynchronous task so a slow
+authorization service does not block the QUIC worker. Concurrent HTTP/3
+external-auth and quota tasks share one limit per runtime generation, equal to
+`performance.global_inflight_limit` (default `4096`); there is no separate
+setting. When the limit is reached, the HTTP/3 request is handled as an
+authorization-provider failure: `fail_closed` returns
+`503 Service Unavailable`, and `fail_open` admits the request without
+auth-response mutations.
 
 ### Generic HTTP Authorization
 
@@ -313,7 +323,7 @@ auth:
 | `audience` | string or `null` | No | `null` | Expected introspection `aud`; a string or any member of an array may match. |
 | `scopes` | array of strings | No | `[]` | Scopes that must all appear in the introspection response's whitespace-separated `scope` string. |
 | `request_headers` | array of `{name, value}` | No | `[]` | Additional valid, uniquely named introspection request headers. |
-| `response_header_allowlist` | array | No | `[]` | Must remain empty; response-header propagation is not supported for OIDC in v0.7.10. |
+| `response_header_allowlist` | array | No | `[]` | Must remain empty; response-header propagation is not supported for OIDC in 0.7.10. |
 | `timeout_ms` | integer | No | `1000` | Discovery/introspection timeout; must be greater than zero. |
 | `failure_mode` | string | No | `fail_closed` | `fail_closed` or `fail_open`, with the same failure semantics as HTTP external auth. |
 
@@ -337,7 +347,7 @@ keys, use `jwt.jwks_url` instead.
 
 ## Secret Providers and References
 
-Impulse v0.7.10 has built-in `literal` and `file` reference schemes. The only
+Impulse 0.7.10 has built-in `literal` and `file` reference schemes. The only
 configurable provider kind is `file`:
 
 ```yaml
@@ -376,6 +386,12 @@ Accepted, case-sensitive forms are:
   indirection, not secrecy.
 - `file://<path>`: reads a non-empty file of at most 1 MiB. String consumers
   require valid UTF-8; PEM consumers additionally validate their material.
+
+For string consumers (the JWT `HS256` secret, the OIDC client secret, and both
+Control API bearer-token references), trailing whitespace and newlines in a
+`file://` value are trimmed, so a file written by
+`openssl rand -hex 32 > <path>` works as-is. A file that contains only
+whitespace is rejected as empty. `literal:` values are not trimmed.
 
 With `base_dir`, file references must be relative, cannot contain `..`, and
 must resolve inside the canonical base directory; symlink escapes are rejected.

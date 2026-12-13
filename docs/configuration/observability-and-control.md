@@ -1,6 +1,6 @@
 # Observability and Control Configuration
 
-This page owns the Impulse v0.7.10 fields and validation rules for metrics,
+This page owns the Impulse 0.7.10 fields and validation rules for metrics,
 tracing, the Control API, routing observations, and process privilege dropping.
 For a concise composable example, see the
 [Configuration Reference](/docs/configuration/reference#control-api-and-metrics).
@@ -27,7 +27,22 @@ Unknown fields in these objects are rejected.
 | `enabled` | boolean | `false` | Emit route-decision observations. |
 | `include_reason` | boolean | `true` | Include the deterministic selection reason. |
 | `expose_header` | boolean | `false` | Expose the decision in a downstream response header. |
-| `header_name` | string | `x-impulse-route-decision` | Non-empty header name used when exposure is enabled. |
+| `header_name` | string | `x-impulse-route-decision` | Response header name used when exposure is enabled. See the rules below. |
+
+When `expose_header: true`, `header_name` (after trimming whitespace) must be
+non-empty, must be a valid HTTP header token, and must not be a framing or
+hop-by-hop name: `content-length`, `connection`, `keep-alive`,
+`proxy-connection`, `proxy-authenticate`, `proxy-authorization`, `te`,
+`trailer`, `transfer-encoding`, `upgrade`, `host`, or `http2-settings`
+(compared without regard to case). A violating value fails configuration
+validation, so startup or activation is refused with
+`observability.routing.header_name must be a valid HTTP header name when expose_header=true`
+or
+`observability.routing.header_name cannot be a framing or hop-by-hop header when expose_header=true`.
+A configuration that loaded before 0.7.7 with such a value is now refused. The
+rules are not checked while `expose_header` is `false`. The header is produced
+the same way on HTTP/1.1, HTTP/2, and HTTP/3, and a same-named header from the
+upstream response is replaced.
 
 ## Metrics Endpoint
 
@@ -219,9 +234,17 @@ chains are denied. The source policy runs before bearer-token validation.
 | `audit.sink` | `log` or `file` | No | `log` | Send events to the dedicated audit log target or append them to a file. |
 | `audit.file_path` | string or `null` | Conditional | `null` | When the Control API is enabled, required and non-empty for `sink: file` and rejected for `sink: log`. |
 
-The file sink uses a bounded buffer and appends with restrictive Unix
-permissions. Writer startup, write, and buffer failures are logged and counted;
-events may be dropped rather than blocking the request path. The event schema
+The file sink hands events to a dedicated writer thread through a bounded
+buffer of 1,024 events and appends to the file with mode `0640`, refusing to
+follow a symbolic link. When the buffer is full, the Control API request that
+emits the event waits for space instead of dropping it, so a stalled file sink
+can slow Control API requests. An event is dropped only when the sink or writer
+is unavailable: the writer thread failed to start (events are dropped until the
+process restarts), the file cannot be opened, or a write fails. If the writer
+thread has stopped, Impulse falls back to a synchronous append and drops the
+event only if that also fails. Drops are counted in
+`impulse_control_api_audit_event_drops` and open or write failures in
+`impulse_control_api_audit_write_failures`. The event schema
 and field meanings are in the
 [Control API Reference](/docs/reference/control-api-reference#audit-event-shape).
 

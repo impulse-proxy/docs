@@ -11,6 +11,10 @@ the schema. Use:
 - [Metrics Reference](/docs/reference/metrics-reference#quota) for exact
   metric names and labels
 
+This page describes Impulse 0.7.10. Items marked **Unreleased** are on the
+source `master` branch after the `v0.7.10` tag and are not in the `0.7.10`
+release; see [Version scope](/docs/reference/status-and-limitations#version-scope).
+
 ## When Redis Is Appropriate
 
 Use the Redis backend when a quota must be shared across multiple Impulse
@@ -118,10 +122,22 @@ blindly.
 2. Make implicit scoped defaults explicit. Typical mappings are route to
    `selector.route`, token to `bearer_token`, and client to `client_ip` or
    `peer_ip`.
-3. Account for the difference that scoped rules use a legacy authority/path/
-   method fallback when their identity is missing; distributed quota reports an
-   explicit missing selector instead.
-4. Compare shadow outcomes with scoped-rate-limit metrics.
+3. Account for missing identities. In 0.7.10 a scoped rule whose identity is
+   missing always falls back to the request authority, then path, then
+   method. **Unreleased:** that fallback is the default
+   (`legacy_fallback`) of the rule's `missing_identity` setting, which can
+   also be `reject`, `skip`, or `peer_ip`; see
+   [Scoped Rate Limits](/docs/configuration/resilience#scoped-rate-limits).
+   Distributed quota has no such fallback and reports an explicit missing
+   selector instead. Before comparing, note which `missing_identity` the
+   scoped rule uses.
+4. Compare shadow quota outcomes
+   (`impulse_quota_policy_outcomes_total` by `decision` and `reason`) with the
+   scoped rule's denials. `impulse_request_rate_limited` counts scoped and
+   enforced quota denials together. **Unreleased:** compare against
+   `impulse_scoped_rate_limit_outcomes_total` by `outcome`, which separates
+   `bucket_exhausted` from `missing_identity`, `invalid_identity`, and
+   `identity_capacity_exhausted`.
 5. Enable quota enforcement.
 6. Remove the scoped rule only after the enforced outcomes match the intended
    contract.

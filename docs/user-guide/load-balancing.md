@@ -5,6 +5,10 @@ matching, accepted strategy aliases, request-key extraction, backend fields,
 and validation constraints, use
 [Routing and Upstreams](/docs/configuration/routing-and-upstreams).
 
+This guide describes Impulse 0.7.10. Items marked **Unreleased** are on the
+source `master` branch after the `v0.7.10` tag and are not in the `0.7.10`
+release; see [Version scope](/docs/reference/status-and-limitations#version-scope).
+
 ## Choose a Strategy
 
 | Workload | Recommended strategy | Why |
@@ -29,6 +33,12 @@ runtime-signal requirement.
   backend health or membership changes can move keys.
 - Choose a request key that is stable, present on the relevant requests, and
   sufficiently distributed. A low-cardinality key can create hotspots.
+- Header key names are case-insensitive (they are normalized to lowercase).
+  **Unreleased:** cookie and query key names match exactly, so `query:Tenant`
+  does not match a `tenant` parameter. A key that relied on case-insensitive
+  matching may now be missing, and selection then falls back to the default
+  key (authority, then request target, then method), which changes placement.
+  Check the spelling of cookie and query keys before upgrading.
 - `sticky-cid` provides connection affinity, not user or application-session
   affinity. Use `consistent-hash` with an application key for that purpose.
 - Latency-aware selection needs representative traffic before its measurements
@@ -43,7 +53,7 @@ backend address's TLS scheme.
 ## Configuration Shape
 
 Each upstream owns its strategy. Omitting `load_balancing` selects
-`round-robin`; the top-level `load_balancing` field is not a v0.7.10 fallback.
+`round-robin`; the top-level `load_balancing` field is not a 0.7.10 fallback.
 
 ```yaml
 load_balancing:

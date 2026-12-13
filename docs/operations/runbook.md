@@ -6,6 +6,10 @@ point at which an incident should be escalated. For exact metric labels and
 endpoint contracts, use the [Metrics Reference](/docs/reference/metrics-reference)
 and [Control API Reference](/docs/reference/control-api-reference).
 
+This runbook describes Impulse 0.7.10. Items marked **Unreleased** are on the
+source `master` branch after the `v0.7.10` tag and are not in the `0.7.10`
+release; see [Version scope](/docs/reference/status-and-limitations#version-scope).
+
 ## Triage Rules
 
 Start with the client-visible result, then correlate it with the active runtime
@@ -19,9 +23,10 @@ generation, metrics, logs, and the most recent deployment or activation.
 | `405` | Method-policy denial. |
 | `408` | Request-body idle/total timeout or total-request timeout. |
 | `413` | Request body exceeded its configured limit. |
+| `425` | HTTP/3 only: the request arrived in QUIC early data and its method is not in `early_data_safe_methods`. See [Early data rejected (425)](#early-data-rejected-425). |
 | `429` | Scoped rate-limit or quota contract rejection; it is not overload shedding. |
 | `502` | Route/upstream resolution failure, or upstream transport, TLS, protocol, or bridge failure before a valid response. |
-| `503` | No usable backend, overload/prebuffer protection, unavailable auth dependency, or fail-closed quota-backend failure. |
+| `503` | No usable backend, overload/prebuffer protection, unavailable auth dependency, or fail-closed quota-backend failure. Overload shedding carries a `Retry-After` header on HTTP/1.1 and HTTP/2 (Pingora, since 0.7.9) as well as HTTP/3. |
 | `504` | Upstream, response-body, or external-authorization timeout. |
 
 A genuine upstream 5xx is a backend application response. A proxy-generated
@@ -36,6 +41,31 @@ inspection, certificate decoding, and metric queries do not change runtime
 state. Every `POST`, file replacement, restart, or traffic shift is a remediation
 action and must follow the normal change process.
 
+## Startup topology and capacity logs
+
+Startup logs report the effective data-plane topology and keep-alive pool
+capacity (since 0.7.7) and the effective connection limit (since 0.7.10).
+Read these lines first when a capacity, worker, or connection-limit question
+comes up; they show what the process is actually running with, which can
+differ from the configured values.
+
+```bash
+sudo journalctl -u impulse --since "<start time>" --no-pager \
+  | grep -E 'listener topology|effective http3_workers|keepalive capacity|Active connection limit|inflight_limits'
+```
+
+| Log line (start of message) | What it confirms |
+| --- | --- |
+| `Impulse listener topology listeners=... configured_worker_threads=... worker_threads_explicit=... automatic_worker_budget=... file_descriptor_worker_capacity=... effective_worker_budget=... packet_shards_per_worker=... reuseport=... pin_http3_workers=...` | The global worker budget after the CPU and descriptor caps. |
+| `Listener <label> effective http3_workers=... pingora_workers=... packet_shards_per_worker=...` | The split of that budget between Pingora and HTTP/3 for each listener group. |
+| `Pingora keepalive capacity scope=global total_workers=... configured_capacity=... fd_limited_capacity=... total_capacity=...` | The global upstream keep-alive pool. It is logged at warning level, as `Pingora keepalive capacity limited by file descriptor budget scope=global ...`, when the descriptor limit reduced it. |
+| `Pingora keepalive capacity scope=listener listener=... listener_workers=... total_capacity=... per_worker_capacity=...` | The pool share of each listener and each Pingora worker. A `per_worker_capacity=0` means the Pingora workers of that listener get no keep-alive slot. |
+| `Active connection limit reduced by file descriptor budget scope=per_listener_group configured_limit=... fd_limited_limit=... soft_limit=...` | Warning: `max_active_connections` was lowered to fit the descriptor limit. |
+| `Runtime performance inflight_limits global_inflight_limit=... per_upstream_inflight_limit=... per_backend_inflight_limit=... max_active_connections=...` | The effective per-listener-group `max_active_connections` after any descriptor reduction, and the inflight limits. |
+
+For how the budget, pool, and connection limit are derived, see
+[Capacity Planning and Host Tuning](/docs/operations/sizing-and-capacity).
+
 ## Process will not start
 
 ### Observable signal
@@ -46,7 +76,8 @@ action and must follow the normal change process.
 
 ### Likely causes
 
-- The explicit configuration path is missing, unreadable, invalid YAML, or fails schema/normalization checks.
+- The explicit configuration path is missing, unreadable, invalid YAML, or fails schema/normalization checks. See [Configuration rejected at startup](#configuration-rejected-at-startup).
+- An explicit `performance.worker_threads` is below the minimum the listener topology needs.
 - A required certificate, key, CA, or file-backed secret is absent, unreadable, malformed, or mismatched.
 - The configured user/group, privilege drop, file-descriptor limit, or required capability is invalid.
 - A required metrics or Control API listener cannot be prepared.
@@ -79,6 +110,75 @@ command: a valid configuration proceeds to listener startup.
 Escalate if a known-good artifact still fails, the process panics, worker/runtime
 construction fails without a specific rejected field, or recovery would require
 changing security boundaries or all production instances at once.
+
+## Configuration rejected at startup
+
+### Observable signal
+
+The process exits with status 1 before binding listeners, and the journal or
+stderr contains one of these messages:
+
+| Stage | Message prefix |
+| --- | --- |
+| Reading and parsing YAML | `Error: loading config failed: Could not parse YAML file '<path>': ...`, or `Error: loading config failed: Failed to read config file '<path>': ...` (printed to stderr, because logging is not initialized yet) |
+| Validation | `Configuration validation failed: ...` |
+| Runtime normalization | `Runtime configuration normalization failed: <category>: ...`, for example `config_invalid` |
+
+### Likely causes
+
+- A YAML type error. Since 0.7.7 the parser names the offending value and the
+  expected type, for example
+  `invalid type: string "not-a-number", expected u16`.
+- An unknown or misspelled field. Configuration objects reject unknown fields,
+  and the error lists the valid ones, for example
+  ``unknown field `bogus_key`, expected one of `protocol`, `port`, `address`, `tls` ``.
+  A field that exists only on the source `master` branch (**Unreleased**) is
+  an unknown field to a `0.7.10` binary.
+- When the parser knows the position, the message ends with
+  `at line <L> column <C>`, so the failing key can be found directly in the
+  file.
+- A validator rule, for example
+  `performance.reuseport must be true when performance.worker_threads > 1`.
+- An explicit `performance.worker_threads` below the minimum number of
+  data-plane slots. Every listener has a Pingora group, which needs 1 slot; a
+  `protocol: http3` listener adds an HTTP/3 group, which needs 1 slot when
+  `packet_shards_per_worker` is 1 and the shard count plus 1 (a dispatcher)
+  otherwise. One `http3` listener therefore needs 2 slots with the default of
+  1 shard and 4 slots with 2 shards. On 0.7.10 the message is
+  `config_invalid: performance.worker_threads=<n> is below the minimum of <m> required by configured listener/protocol groups`.
+  **Unreleased:** the message also shows how the minimum is made up, for
+  example
+  `config_invalid: performance.worker_threads=3 is below the minimum of 4 data-plane slots required by the configured listener/protocol groups (1 Pingora listener groups × 1 worker plus 1 HTTP/3 listener groups × 3 execution units per worker (packet_shards_per_worker=2))`.
+- The CPU or descriptor limit leaves fewer workers than that minimum, reported
+  as `file descriptor limit allows <n> data-plane workers` or
+  `available CPU capacity allows <n> data-plane workers`, followed by the
+  required minimum.
+
+### Read-only diagnostic checks
+
+```bash
+sudo journalctl -u impulse --since "30 minutes ago" --no-pager \
+  | grep -E 'loading config failed|Configuration validation failed|normalization failed'
+nproc
+sudo systemctl show impulse -p LimitNOFILE
+```
+
+Open the configuration at the reported line and column. For an unknown field,
+compare the key with the list in the message and with the binary's version.
+
+### Safe remediation
+
+- Correct the reported field, type, or value and start a drained instance.
+- Raise `performance.worker_threads` to at least the reported minimum, lower
+  `packet_shards_per_worker`, or leave `worker_threads` unset to use the
+  automatic budget. Raise `LimitNOFILE` when the descriptor limit is the
+  constraint.
+- Remove **Unreleased** fields when running a `0.7.10` binary.
+
+### Escalation criteria
+
+Escalate if a configuration that loads on another instance of the same build is
+rejected, or the message does not identify the failing field.
 
 ## Listener will not bind
 
@@ -272,13 +372,17 @@ or widespread customer impact is possible.
 ### Likely causes
 
 - A scoped local rate limit is exhausted.
+- **Unreleased:** a scoped rule's identity table is full (`max_identities`)
+  with `overflow: reject`, or the identity is missing with
+  `missing_identity: reject`, or the identity value is invalid.
 - A quota policy's burst or sustained window is exhausted.
 - Selector composition groups more traffic than intended or identity extraction changed.
 - The distributed quota backend is degraded; its configured failure policy may instead produce a fail-closed `503` or local fallback behavior.
 
 ### Read-only diagnostic checks
 
-- Query `impulse_request_rate_limited`, `impulse_quota_policy_outcomes_total`, and `impulse_quota_backend_health_total`.
+- Query `impulse_request_rate_limited`, `impulse_quota_policy_outcomes_total`, and `impulse_quota_backend_health_total`. `impulse_request_rate_limited` counts scoped rate-limit and quota denials together; use the quota outcomes to separate quota.
+- **Unreleased:** query `impulse_scoped_rate_limit_outcomes_total` by `outcome` alongside `impulse_request_rate_limited` to separate bucket exhaustion (`bucket_exhausted`) from a full identity table (`identity_capacity_exhausted`), a missing or invalid identity (`missing_identity`, `invalid_identity`), and a storage failure (`internal_failure`). `overflow_skipped` counts admitted requests for which at least one full rule was skipped under `overflow: skip`.
 - Inspect the active policies and quota-backend summary in `GET /admin/runtime`.
 - Correlate policy, decision, reason, selector dimensions, backend mode, and caller identity without exposing tokens.
 - Confirm whether demand changed and whether burst or sustained limits were reached.
@@ -300,9 +404,9 @@ policy, or denials that continue after the responsible policy is corrected.
 
 ### Observable signal
 
-- Clients receive protection-related `503` responses.
+- Clients receive protection-related `503` responses. Since 0.7.9 HTTP/1.1 and HTTP/2 requests are shed the same way as HTTP/3, with a `Retry-After` header (`resilience.route_queue.shed_retry_after_seconds`, default `1`) and the reason in the body.
 - `impulse_overload_shed` or `impulse_overload_shed_by_reason_total` rises, brownout becomes active, or connection/buffer/ingress drops increase.
-- Active connections, inflight work, queues, memory, CPU, or backend latency approach their limits.
+- Active connections, inflight work, queues, memory, CPU, or backend latency approach their limits. `impulse_active_connections` counts HTTP/3 (QUIC) connections only; Pingora TCP connections are not included.
 
 ### Likely causes
 
@@ -313,7 +417,8 @@ policy, or denials that continue after the responsible policy is corrected.
 
 ### Read-only diagnostic checks
 
-- Query overload reasons, brownout state, circuit rejects, active connections, connection-cap rejects, buffer use/rejects, and ingress queue/drop metrics.
+- Query overload reasons, brownout state, circuit rejects, active QUIC connections, connection-cap rejects (both ingress paths), buffer use/rejects, and ingress queue/drop metrics. Shed and overload counters include Pingora traffic since 0.7.9.
+- Confirm the effective `max_active_connections` and inflight limits in the [startup logs](#startup-topology-and-capacity-logs); the descriptor limit can lower the connection limit below the configured value.
 - Correlate route overload counters with backend latency/errors and host CPU, RSS, file descriptors, socket buffers, and interface drops.
 - Check whether shedding is localized by route/reason and whether it clears as pressure subsides.
 - Review recent traffic, capacity, runtime, and backend changes.
@@ -329,6 +434,126 @@ policy, or denials that continue after the responsible policy is corrected.
 Escalate if shedding starts below the established baseline, does not clear after
 pressure falls, causes OOM/resource exhaustion, or manifests as unexplained
 silent ingress drops.
+
+## Early data rejected (425)
+
+### Observable signal
+
+- HTTP/3 clients receive `425 Too Early` with the body `request blocked by early-data policy`.
+- `impulse_early_data_rejected` rises; `impulse_policy_denied` rises with it.
+- The rejected requests are recorded under the `unrouted` route label: the early-data check runs after header validation and before routing.
+
+### Likely causes
+
+- `resilience.protocol.allow_0rtt` is `true` and a client sends a request in QUIC early data (0-RTT) with a method outside `early_data_safe_methods` (which may contain only `GET` and `HEAD`).
+- A request in early data failed header validation. It is counted in `impulse_early_data_rejected` but answered with the validation status, not `425`.
+
+Early data applies only to HTTP/3. HTTP/1.1 and HTTP/2 requests never receive
+this `425`.
+
+### Read-only diagnostic checks
+
+- Confirm `allow_0rtt` and `early_data_safe_methods` in the active sanitized configuration.
+- Compare `impulse_early_data_rejected` with `impulse_early_data_accepted` and with HTTP/3 request volume.
+- Identify the client and method. A client that follows RFC 8470 can retry a `425` after the handshake completes.
+
+### Safe remediation
+
+- Fix clients that send unsafe methods in early data or that do not retry `425`.
+- If affected clients cannot retry, set `allow_0rtt: false` through `validate → preview → activate`; early data is replay-exposed, so do not widen it to unsafe methods.
+
+### Escalation criteria
+
+Escalate if `425` responses appear with `allow_0rtt: false`, for `GET` or
+`HEAD` requests that are in the safe list, or on HTTP/1.1 or HTTP/2.
+
+## Too many open files or a reduced connection limit
+
+### Observable signal
+
+- Accept or upstream-connection errors in the logs mention `Too many open files` (`EMFILE`).
+- Startup logs the warning `Active connection limit reduced by file descriptor budget ...` or `Pingora keepalive capacity limited by file descriptor budget ...`. See [Startup topology and capacity logs](#startup-topology-and-capacity-logs).
+- `impulse_connection_cap_rejects` rises at a connection count well below the configured `max_active_connections`; new connections are refused on HTTP/3 and Pingora.
+- Upstream connections are not reused because the keep-alive pool is small or empty.
+
+### Likely causes
+
+- The process descriptor limit is low. Since 0.7.10, `max_active_connections` is lowered per listener group to fit the soft limit; at `ulimit -n 1024` the default 20000 becomes 175. An explicitly lower configured value is never raised.
+- Several listener groups, a large keep-alive pool, or other descriptor use share the same limit.
+- Descriptors are exhausted at runtime by connections, upstream sockets, or files.
+
+Since 0.7.10, a socket-creation failure caused by descriptor exhaustion
+(`EMFILE` or `ENFILE`) does not count against passive backend health, so it
+does not mark a healthy backend unhealthy.
+
+### Read-only diagnostic checks
+
+```bash
+sudo systemctl show impulse -p LimitNOFILE
+cat /proc/$(pidof impulse)/limits | grep -i 'open files'
+sudo ls /proc/$(pidof impulse)/fd | wc -l
+sudo journalctl -u impulse --since "<start time>" --no-pager \
+  | grep -E 'file descriptor budget|Too many open files'
+```
+
+Compare the effective `max_active_connections` in the
+`Runtime performance inflight_limits` startup line with the configured value.
+
+### Safe remediation
+
+- Raise the service's `LimitNOFILE` and restart a drained instance; Impulse reads the descriptor limit once at startup, so a reload does not apply it. Confirm the new effective values in the startup logs.
+- Do not raise `max_active_connections` above what the descriptor limit can serve; the cap protects the process from running out of descriptors.
+- See [Capacity Planning and Host Tuning](/docs/operations/sizing-and-capacity) for the descriptor budget.
+
+### Escalation criteria
+
+Escalate if descriptor use grows without a matching connection count, the
+limit cannot be raised on the host, or exhaustion recurs after the limit and
+connection cap are corrected.
+
+## Application log drops
+
+:::note[Unreleased]
+
+The queued application file logger and its two counters are on the source
+`master` branch and are not in `0.7.10`.
+
+:::
+
+### Observable signal
+
+- `impulse_application_log_dropped_messages_total` or `impulse_application_log_write_failures_total` rises.
+- Application log files have gaps while the process keeps serving traffic.
+- At shutdown, stderr shows `Application log writer did not finish draining within the shutdown deadline`.
+
+### Likely causes
+
+- The writer cannot keep up and the 1,024-message queue is full; enqueueing never waits for disk, so excess messages are dropped.
+- The log file's disk is full, slow, or unwritable; each failed write counts as both a write failure and a dropped message.
+- A formatted message exceeds 64 KiB.
+- A verbose `log.level` or `log.access.mode: full` produces more records than the disk sustains.
+
+Security audit records sent to the application log bypass this queue through a
+separate synchronous file handle and are not dropped by queue pressure. The
+Control API audit file sink is separate again; see
+[Control API access failure](#control-api-access-failure).
+
+### Read-only diagnostic checks
+
+- Compare the two counters: write failures point at the file or disk; drops without write failures point at queue pressure or oversized messages.
+- Check free space, inode use, and I/O latency on the log file's filesystem.
+- Check the configured log level and access-log mode in the `Impulse logging level=... access_log_mode=...` startup line.
+
+### Safe remediation
+
+- Restore disk space or writability on the log filesystem.
+- Reduce log volume: lower the level or use `errors_only` or `sampled` access logging through the normal change process.
+- Do not treat application logs as a complete record under pressure or after a forced termination; use metrics and audit output for accounting.
+
+### Escalation criteria
+
+Escalate if drops continue with a healthy disk and normal log volume, or if
+write failures persist after the filesystem is fixed.
 
 ## Reload or activation failure
 
@@ -458,6 +683,7 @@ private-key/credential compromise is suspected.
 - Check the configured paths and whether health/readiness protection is enabled.
 - Inspect control-plane TLS/authn/authz/allowlist logs and audit output without logging bearer tokens.
 - Query connection-limit drops, audit drops/write failures, certificate-reload outcomes, and runtime state from another authorized operator path if available.
+- With `audit.sink: file`, a full audit buffer makes the emitting Control API request wait for space (since 0.7.8) instead of dropping the event, so a stalled or slow audit file can slow or stall Control API requests. Check the audit file's disk and filesystem. `impulse_control_api_audit_event_drops` rises only when the sink or writer is unavailable (writer failed to start, file cannot be opened, or a write fails); `impulse_control_api_audit_write_failures` counts open and write failures.
 
 ### Safe remediation
 

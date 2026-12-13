@@ -74,6 +74,30 @@ to its wire protocol. Pingora request header mutations are applied directly to
 Pingora's request. Bodies, sockets, sessions, and connection-close permits
 remain protocol-owned.
 
+### HTTP/3 Packet Workers
+
+Each HTTP/3 worker owns a UDP socket. With the default
+`packet_shards_per_worker: 1`, the worker waits on the socket and on a wake
+signal together. Asynchronous work that completes off the worker thread
+(backend responses, external authorization, quota, cache, and response body
+frames) sends the wake signal, so the worker writes the result immediately
+instead of waiting for the next datagram or a 50 ms read timeout (0.7.10).
+The wait uses a short timeout as an idle tick: 1 ms while requests are in
+flight and 50 ms otherwise.
+
+With more than one packet shard, a dispatcher thread reads the socket and
+queues datagrams to shard threads by peer address. Every completion path wakes
+the owning shard thread directly (0.7.9 for quota, 0.7.10 for the remaining
+paths), so responses are not held for the shard idle interval.
+
+The readiness and wake-signal loop is used on Unix targets. Non-Unix targets
+keep the earlier loop, which calls the worker's blocking socket read
+repeatedly.
+
+The HTTP/3 connection registry, which maps connection IDs and peer addresses to
+connections, is owned by one component per packet worker (0.7.9). Lookup,
+route updates, and cleanup all go through it.
+
 ## Shared Request Service
 
 For each request, edge:
@@ -81,16 +105,21 @@ For each request, edge:
 1. pins the active generation and validates normalized request metadata
 2. resolves the route and its generation-owned policy plan
 3. executes request plugins once, before retry attempts
-4. applies mandatory overload admission
-5. selects an eligible Pingora backend for H1/H2; HTTP/3 uses the shared
-   selection service
+4. applies brownout and the mandatory overload admission permits
+5. selects an eligible backend: Pingora selects lazily in `upstream_peer`
+   after admission and the cache lookup; HTTP/3 selects through the shared
+   selection service right after route resolution
 6. executes the H1/H2 exchange through Pingora; HTTP/3 uses its bridge and
    transport path
 7. applies shared response policy while the host retains body I/O
 8. records one terminal outcome and releases accounting
 
+The exact stage order differs between the two ingress paths; see
+[Request Lifecycle](/docs/architecture/request-lifecycle#flow).
+
 Retries can select another backend and repeat an upstream attempt. They do not
-repeat client-request authentication, rate-limit, or quota plugins.
+repeat client-request authentication, rate-limit, or quota plugins, and they
+reuse the admission permits taken for the request.
 
 ## Compiled Plugin Runtime
 

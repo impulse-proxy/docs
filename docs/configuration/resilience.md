@@ -1,6 +1,9 @@
 # Resilience, Rate Limits, and Quota
 
-This page owns the Impulse v0.7.10 fields and validation rules for `resilience`.
+This page owns the Impulse 0.7.10 fields and validation rules for `resilience`.
+Items marked **Unreleased** are on the source `master` branch after the
+`v0.7.10` tag and are not in the `0.7.10` release; see
+[Version scope](/docs/reference/status-and-limitations#version-scope).
 For a concise composable example, see the
 [Configuration Reference](/docs/configuration/reference#rate-limiting-and-quota).
 Redis deployment and incident guidance belongs in
@@ -52,16 +55,19 @@ an eligible alternate backend and must satisfy the other retry rules.
 | **Field** | **Type** | **Required** | **Default** | **Meaning** |
 | --------- | -------- | ------------ | ----------- | ----------- |
 | `retry_budget.enabled` | boolean | No | `true` | Enforces retry-amplification limits. When false, retry eligibility still applies. |
-| `retry_budget.ratio_percent` | integer | No | `10` | Global retry allowance as a percentage of primary attempts in the active fixed window; range `0..=100`. |
+| `retry_budget.ratio_percent` | integer | No | `10` | Global retry allowance as a percentage of primary attempts; range `0..=100`. |
 | `retry_budget.per_route_ratio_percent` | map of string to integer | No | `{}` | Per-upstream-name overrides; every value must be `0..=100`. |
 
-The runtime uses one fixed 10-second window for global and per-upstream primary
-attempt counters. The counters reset together when that window advances; they
-do not accumulate over the process lifetime. Both the global allowance and the
-selected upstream's allowance must admit a retry. Each allowance is calculated
-as `floor(primary_count × ratio / 100) + 1`, so a new window has one initial
-retry slot. Counters are in memory and reset when the resilience runtime is
-rebuilt or the process restarts.
+Both the global allowance and the selected upstream's allowance must admit a
+retry. Each allowance is calculated as `floor(primary_count × ratio / 100) + 1`,
+so there is always one initial retry slot. Counters are in memory and reset when
+the resilience runtime is rebuilt or the process restarts. In the `0.7.10`
+release the counters accumulate over the lifetime of the resilience runtime.
+
+**Unreleased:** the runtime uses one shared, fixed 10-second window for the
+global and per-upstream primary-attempt and retry counters. The counters reset
+together when the window advances, so each new window starts with one retry
+slot and long-running healthy traffic no longer accumulates retry credit.
 
 ## Circuit Breakers
 
@@ -139,24 +145,44 @@ instances.
 | `key` | string or `null` | Conditional | `null` | Request-key source. Forbidden for `route`, required for `tenant`, optional for `client` and `token`. |
 | `route_allowlist` | array of strings | No | `[]` | Upstream pool names to which the rule applies; empty means all upstreams. |
 | `idle_ttl_secs` | integer | No | `300` | Idle bucket lifetime; must be greater than zero. |
-| `missing_identity` | enum | No | `legacy_fallback` | Behavior when the selected identity is missing: `reject`, `skip`, `peer_ip`, or `legacy_fallback`. Invalid identities are always rejected. |
-| `max_identities` | integer | No | `1024` | Maximum identity buckets for this rule; must be greater than zero. Expired entries are reclaimed before capacity rejection. |
-| `overflow` | enum | No | `reject` | On capacity exhaustion after expiry cleanup, reject or skip this rule. `skip` continues with later rules. |
+| `missing_identity` | enum | No | `legacy_fallback` | **Unreleased:** behavior when the selected identity is missing: `reject`, `skip`, `peer_ip`, or `legacy_fallback`. Invalid identities are always rejected. |
+| `max_identities` | integer | No | `1024` | **Unreleased:** maximum identity buckets for this rule; must be greater than zero. Expired entries are reclaimed before capacity rejection. |
+| `overflow` | enum | No | `reject` | **Unreleased:** on capacity exhaustion after expiry cleanup, reject or skip this rule. `skip` continues with later rules. |
 
 The default key is `peer_ip` for `client` and `bearer_token` for `token`.
-`tenant` always requires an explicit configured key. With the default
-`missing_identity: legacy_fallback`, a missing identity falls back in order to
-authority, path, then method. `reject` denies a missing identity; `skip` skips
-only that rule; `peer_ip` retries extraction using the directly connected peer
-address. Invalid identity values are rejected and never use the missing-value
-fallback.
-
-Each rule keeps at most `max_identities` buckets. When capacity is reached, the
-store first tries to reclaim entries idle longer than `idle_ttl_secs`. If no
-slot is available afterward, the default is to reject with a capacity-exhausted
-outcome; `overflow: skip` skips only the full rule. Non-route identity
+`tenant` always requires an explicit configured key. In the `0.7.10` release, a
+missing identity always falls back in order to authority, path, then method,
+and each rule keeps at most 1,024 identity buckets and rejects new identities
+when full. A legacy-fallback identity longer than 256 bytes is invalid, and a
+request-derived identity is limited to 256 bytes. Invalid identity values are
+rejected and never use the missing-value fallback. Non-route identity
 components are SHA-256 hashed in storage keys. Rule names must be unique and
 `route_allowlist` cannot contain empty values.
+
+:::note[Unreleased]
+
+- `missing_identity` selects the behavior for a missing identity. The default
+  `legacy_fallback` keeps the authority, path, then method fallback. `reject`
+  denies the request; `skip` skips only that rule and continues with later
+  rules and other policies; `peer_ip` uses the directly connected peer address.
+- An identity header (the configured `header:` or `cookie:` source, or
+  `Authorization` for bearer tokens) whose value is not valid UTF-8 is an
+  invalid identity, not a missing one, so it cannot use the missing-identity
+  behavior to bypass the rule.
+- Each rule keeps at most `max_identities` buckets, local to the rule and the
+  process. When capacity is reached, the store first tries to reclaim entries
+  idle longer than `idle_ttl_secs`; active entries are kept. If no slot is
+  available afterward, `overflow: reject` (the default) denies the request with
+  an identity-capacity outcome, and `overflow: skip` skips only the full rule.
+- `impulse_scoped_rate_limit_outcomes_total{outcome}` records one outcome per
+  evaluated request: `allowed`, `bucket_exhausted`,
+  `identity_capacity_exhausted`, `overflow_skipped`, `internal_failure`,
+  `missing_identity`, or `invalid_identity`. It separates a depleted token
+  bucket from a full identity table, a storage failure, and a missing or
+  invalid identity. The denial status and `Retry-After` response are unchanged.
+  See the [Metrics Reference](/docs/reference/metrics-reference#request-totals-and-authentication).
+
+:::
 
 ```yaml
 resilience:
@@ -175,9 +201,13 @@ resilience:
 Scoped rules accept all request-key sources below. Distributed quota narrows
 them by selector dimension to prevent unrelated identities being mislabeled.
 The source prefix is matched without regard to case. Header names are
-normalized to lowercase; cookie and query names keep their configured spelling
-and match exactly. Query names and values are percent-decoded; repeated
+normalized to lowercase. Query names and values are percent-decoded; repeated
 occurrences of the same decoded query name are invalid.
+
+**Unreleased:** cookie and query names keep their configured spelling and match
+exactly, so `query:Tenant` and `query:tenant` select different parameters. A
+selector that relied on case-insensitive matching may now find no identity, and
+the rule then follows its `missing_identity` behavior.
 
 | Source | Syntax | Scoped limits | Quota `tenant` | Quota `token` | Quota `client` |
 | --- | --- | --- | --- | --- | --- |
@@ -334,8 +364,8 @@ backend-retry policy.
 
 | **Field** | **Type** | **Required** | **Default** | **Meaning** |
 | --------- | -------- | ------------ | ----------- | ----------- |
-| `protocol.allow_0rtt` | boolean | No | `false` | Accepts early data when all other 0-RTT checks pass. |
-| `protocol.early_data_safe_methods` | array | No | `["GET", "HEAD"]` | Valid method tokens; only GET/HEAD are allowed when 0-RTT is enabled. |
+| `protocol.allow_0rtt` | boolean | No | `false` | Accepts HTTP/3 early data (0-RTT) for methods in `early_data_safe_methods`. |
+| `protocol.early_data_safe_methods` | array | No | `["GET", "HEAD"]` | Valid method tokens. When `allow_0rtt` is true the list must be non-empty and contain only uppercase `GET` and `HEAD`. |
 | `protocol.max_headers_count` | integer | No | `128` | Maximum request-header count; must be greater than zero. |
 | `protocol.max_headers_bytes` | integer | No | `16384` | Aggregate request-header bytes; must be greater than zero. |
 | `protocol.enforce_authority_host_match` | boolean | No | `true` | Rejects differing `:authority` and `Host`. |
@@ -344,6 +374,15 @@ backend-retry policy.
 | `protocol.connect_allowed_authorities` | array of strings | No | `[]` | Optional exact `host:port` allowlist; requires CONNECT. |
 | `protocol.allowed_methods` | array of strings | No | `[]` | Valid method-token allowlist; empty permits all methods. |
 | `protocol.denied_path_prefixes` | array of strings | No | `[]` | `/`-prefixed paths rejected with 403. |
+
+Early data applies only to HTTP/3; with `allow_0rtt: false` the QUIC listener
+does not enable early data. When it is enabled, a request received in early
+data whose method is not in `early_data_safe_methods` is answered
+`425 Too Early` before routing. Accepted
+early-data requests increment `impulse_early_data_accepted`; rejected ones,
+including early-data requests that fail header validation, increment
+`impulse_early_data_rejected`. Early data can be replayed, so list only methods
+that are safe to repeat.
 
 ### Watchdog
 

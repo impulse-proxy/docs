@@ -1,7 +1,9 @@
 # Production Deployment
 
-Impulse v0.7.10 is Beta software for controlled production rollout. Run it as a
-pool behind a traffic manager, canary every change, and keep one previous binary
+Impulse is Beta software for controlled production rollout. This page applies
+to the `0.7.10` release and to the current `master` branch; see
+[Version scope](/docs/reference/status-and-limitations#version-scope). Run it
+as a pool behind a traffic manager, canary every change, and keep one previous binary
 and configuration available. HTTP/1.1 and HTTP/2 ingress through Pingora are
 the production path; HTTP/3 remains experimental.
 
@@ -20,8 +22,13 @@ Each production node should have:
 
 Prefer an unprivileged service account and a listener port above `1024`. If the
 process binds port `443`, grant only `CAP_NET_BIND_SERVICE`. Size workers,
-limits, buffers, and file descriptors from representative traffic; see
-[Sizing and Capacity](/docs/operations/sizing-and-capacity).
+limits, buffers, and file descriptors from representative traffic. The
+data-plane worker budget (`performance.worker_threads`), the keep-alive pool,
+and the effective `max_active_connections` are all derived from or capped by
+the process's soft file-descriptor limit, so set the service-manager descriptor
+limit first and then follow
+[Sizing and Capacity](/docs/operations/sizing-and-capacity) for the rules and
+the startup log lines that report the effective values.
 
 ## Deployment Profiles
 
@@ -48,8 +55,8 @@ listen:
   address: "0.0.0.0"
   port: 8443
   tls:
-    cert: "/etc/impulse/tls/server.crt"
-    key: "/etc/impulse/tls/server.key"
+    cert: "/etc/impulse/certs/fullchain.pem"
+    key: "/etc/impulse/certs/privkey.pem"
 
 upstream:
   default:
@@ -72,14 +79,18 @@ observability:
     port: 9901
 ```
 
+Both examples use the certificate paths that the Debian package's configuration
+expects (`/etc/impulse/certs/` is created by the package; the files are not).
+Any readable path works if you change it in the configuration.
+
 Without the Control API, configuration changes require a drain-aware process
 restart. This is the smallest operational shape, not the recommended shape for
 frequently changed fleets.
 
 ### Full Compatibility Deployment
 
-The default build includes all v0.7.10 plugin kinds. It does not activate them
-unless configuration requires them.
+The default build (`plugins-full`) includes all eight plugin kinds. It does not
+activate them unless configuration requires them.
 
 ```bash
 cargo build --release --locked -p impulse --bin impulse
@@ -92,15 +103,15 @@ listen:
   address: "0.0.0.0"
   port: 8443
   tls:
-    cert: "/etc/impulse/tls/server.crt"
-    key: "/etc/impulse/tls/server.key"
+    cert: "/etc/impulse/certs/fullchain.pem"
+    key: "/etc/impulse/certs/privkey.pem"
 
 secrets:
   default_provider: runtime_files
   providers:
     runtime_files:
       kind: file
-      base_dir: "/run/impulse/secrets"
+      base_dir: "/etc/impulse/secrets"
 
 upstream:
   default:
@@ -160,6 +171,11 @@ observability:
           actor_id: "ops-automation"
 ```
 
+The secrets directory is an example: the package does not create
+`/etc/impulse/secrets`. Create it yourself, readable by the `impulse` group and
+not world-readable, or point `base_dir` at the directory your secret delivery
+uses.
+
 This example activates cache and compression only. Add authentication, scoped
 limits, or quota when the route requires them; do not enable every compiled
 plugin merely because it is available. Field definitions belong in the
@@ -170,8 +186,12 @@ plugin merely because it is available. Field definitions belong in the
 Start the process with one explicit configuration source:
 
 ```bash
-/usr/local/bin/impulse --config /etc/impulse/config.yaml
+/usr/bin/impulse --config /etc/impulse/config.yaml
 ```
+
+The Debian package installs the binary at `/usr/bin/impulse`; a manual
+installation from [Installation](/docs/getting-started/installation) uses
+`/usr/local/bin/impulse`.
 
 Startup loads and validates configuration, resolves required files and secrets,
 checks compiled plugin availability, prepares the first complete runtime
@@ -189,20 +209,99 @@ accordingly, drains active work up to `performance.shutdown_drain_timeout_ms`,
 then closes remaining connections and exits. The service manager's stop timeout
 must exceed that drain budget.
 
-A minimal systemd service needs these lifecycle properties:
+### Systemd Unit
+
+The Debian package installs `/lib/systemd/system/impulse.service`. Use it
+as the reference unit. Without its comments and `Documentation=` line, it is:
 
 ```ini
+[Unit]
+Description=Impulse QUIC/HTTP3 Reverse Proxy
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
 [Service]
 Type=simple
 User=impulse
 Group=impulse
-ExecStart=/usr/local/bin/impulse --config /etc/impulse/config.yaml
-Restart=on-failure
+ExecStart=/usr/bin/impulse --config /etc/impulse/config.yaml
+Restart=always
 RestartSec=5s
-TimeoutStopSec=15s
-LimitNOFILE=1048576
-NoNewPrivileges=true
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=impulse
+LimitNOFILE=65535
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=no
+ReadWritePaths=/var/log/impulse
+
+[Install]
+WantedBy=multi-user.target
 ```
+
+What each group of settings does:
+
+- **Restart policy.** `Restart=always` restarts the process after any exit,
+  including a clean exit with status `0`; `on-failure` would not restart a
+  clean exit. A stop through `systemctl stop` is not restarted. More than five
+  starts in 60 seconds trips the start limit and systemd stops retrying until an
+  operator intervenes.
+- **Descriptor limit.** `LimitNOFILE=65535` is the service's descriptor limit;
+  a shell `ulimit -n` does not apply to a systemd service. Impulse caps its
+  data-plane worker budget, keep-alive pool capacity, and
+  `max_active_connections` from the soft limit, so change this value
+  deliberately and re-check the effective values in the startup log. See
+  [Sizing and Capacity](/docs/operations/sizing-and-capacity).
+- **Privileged ports.** The capability settings let the unprivileged `impulse`
+  user bind ports below `1024`, such as `443`, and grant nothing else.
+- **Hardening.** The file system is read-only to the process except
+  `/var/log/impulse` and a private `/tmp`, so Impulse can read its
+  configuration and certificates (and re-read certificates for `reload-certs`)
+  but cannot modify anything under `/etc/impulse`. If your configuration writes logs or other files elsewhere,
+  add that path to `ReadWritePaths`.
+- **Stop timeout.** The unit does not set `TimeoutStopSec`, so systemd's default
+  stop timeout applies (`DefaultTimeoutStopSec`, normally 90 seconds). It must
+  exceed `performance.shutdown_drain_timeout_ms` (default `5000`); add a drop-in
+  with a larger `TimeoutStopSec` if you raise the drain budget.
+
+`NoNewPrivileges=yes` blocks `sudo` and other setuid programs, so a
+`resilience.watchdog.restart_command` that runs `sudo systemctl restart
+impulse` fails every time under this unit. Keep the default empty command:
+
+```yaml
+resilience:
+  watchdog:
+    enabled: true
+    restart_command: []
+```
+
+With an empty `restart_command`, the watchdog does not restart the process:
+when it finds the runtime unhealthy for the configured number of windows, it
+logs `Watchdog detected unhealthy runtime state, but restart_command is not
+configured` and keeps running. `Restart=always` brings the process back after it
+exits for any reason; it does not act on watchdog findings. Alert on the
+watchdog degraded state and restart the node through your normal drain-aware
+procedure. If Impulse must run a restart command itself, that command needs
+privileges this unit does not grant: remove `NoNewPrivileges` and add a narrow
+`sudoers` rule only after reviewing that trade-off.
+
+To change a setting, use a drop-in (`sudo systemctl edit impulse`) rather than
+editing the packaged unit, which a package upgrade replaces.
 
 Use `systemctl stop impulse` for a graceful stop. Do not send `SIGKILL` unless
 the bounded drain and service-manager timeout have both failed.

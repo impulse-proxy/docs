@@ -1,8 +1,8 @@
 # Terminology
 
-Use these reader-facing terms throughout the v0.7.10 documentation. Configuration
-keys, API fields, metric labels, and code identifiers keep their exact spelling
-even when they use legacy vocabulary.
+Use these reader-facing terms throughout the Impulse 0.7.10 documentation.
+Configuration keys, API fields, metric labels, and code identifiers keep their
+exact spelling even when they use legacy vocabulary.
 
 | Term | Meaning |
 | --- | --- |

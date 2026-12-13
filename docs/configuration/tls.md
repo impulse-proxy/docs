@@ -1,6 +1,6 @@
 # TLS Configuration
 
-This page owns the Impulse v0.7.10 fields and validation rules for downstream
+This page owns the Impulse 0.7.10 fields and validation rules for downstream
 and upstream Transport Layer Security (TLS). For a concise complete example,
 see the [Configuration Reference](/docs/configuration/reference#listeners-and-tls).
 For rotation procedures, see
@@ -142,9 +142,11 @@ certificate chains, private keys, and downstream client-auth CA material.
 - `reload-certs` does not reload upstream trust roots or upstream client
   identities.
 
-The endpoint requires Control API authorization. See the
+The endpoint requires Control API authorization (`operator` by default). It
+returns `202` with `reason: "cert_reload_applied"` and a per-listener result,
+or `500` with `reason: "cert_reload_failed"` when any listener fails to load. See the
 [Control API Reference](/docs/reference/control-api-reference#post-adminruntimereload-certs)
-for its request and response contract.
+for the full request and response contract.
 
 ## Upstream Backend TLS
 

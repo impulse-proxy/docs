@@ -14,15 +14,34 @@ Use an unprivileged service account and a port above `1024`, or grant only
 The repository includes a Debian package builder for `amd64` and `arm64`. The
 checkout has no release-publication workflow, so public `.deb` availability is
 unresolved. Build the package from the source snapshot documented here
-(`77759659`); the package version defaults to `0.7.10`:
+(`77759659`, on `master` after the `v0.7.10` tag; it includes the changes
+marked **Unreleased**, see
+[Version scope](/docs/reference/status-and-limitations#version-scope)):
 
 ```bash
 ./packaging/deb/make-deb.sh --version 0.7.10 --arch amd64 --no-start
 ```
 
+The script's defaults are fixed values in the script, not detected values:
+the version defaults to `0.7.10` and the architecture defaults to `amd64`,
+whatever the host is. Pass `--arch arm64` for the arm64 package; on an `amd64`
+host that is a cross build with `cargo build --release --target
+aarch64-unknown-linux-gnu`, so that Rust target and a matching cross toolchain
+must be installed. The script runs `cargo build --release` (the default
+`plugins-full` feature set) unless `--skip-build` is supplied, in which case it
+packages an existing release binary.
+
 The output is named `impulse_<version>_<architecture>.deb`; for example,
-`impulse_0.7.10_amd64.deb`. Set `--arch arm64` to produce the arm64 package.
-The package script builds the binary unless `--skip-build` is supplied.
+`impulse_0.7.10_amd64.deb`. It is written to the repository root unless you
+pass `--outdir <directory>`.
+
+`--no-start` controls what the package does on install. In both cases the
+package creates the `impulse` system user and group and, when systemd is
+running, enables the service. With `--no-start`, the post-install step does
+not start the service and prints the remaining steps. Without it, the
+post-install step runs
+`systemctl restart impulse`; on a fresh host that start fails until the
+certificate files exist, and the install reports the failure and continues.
 
 Install the generated file:
 
@@ -35,14 +54,18 @@ The package installs:
 | Path | Purpose |
 | --- | --- |
 | `/usr/bin/impulse` | Executable |
-| `/etc/impulse/config.yaml` | Package-managed configuration file |
-| `/etc/impulse/certs/` | Operator-managed certificate directory |
+| `/etc/impulse/config.yaml` | Package-managed configuration file (a dpkg conffile) |
+| `/etc/impulse/certs/` | Operator-managed certificate directory, created empty |
 | `/var/log/impulse/` | File-log directory |
 | `/lib/systemd/system/impulse.service` | Systemd unit |
 
-It also creates the `impulse` system user and group and enables the service.
-A fresh installation may fail its first start until you provide the configured
-certificate files and replace the placeholder backend. This is expected; read
+The packaged configuration expects the listener certificate and key at:
+
+- `/etc/impulse/certs/fullchain.pem`
+- `/etc/impulse/certs/privkey.pem`
+
+It also routes all traffic to the placeholder backend
+`backend.internal.example:8443`, which you must replace. If a start fails, read
 the reason with:
 
 ```bash
@@ -65,8 +88,9 @@ sudo systemctl status impulse
 
 ## Build and Install From Source
 
-Building requires Rust 1.85 or newer and the native toolchain used by the QUIC
-and TLS dependencies.
+Building requires Rust 1.88 or newer (the workspace uses edition 2024 and
+`let` chains, which are stable from Rust 1.88) and the native toolchain used
+by the QUIC and TLS dependencies.
 
 On Debian or Ubuntu:
 

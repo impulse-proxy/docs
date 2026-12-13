@@ -9,6 +9,10 @@ omitted. Use it to answer two questions:
 Use [Configuration Reference](/docs/configuration/reference) for concise
 examples and links to the page that owns each field's semantics and validation.
 
+This page describes Impulse 0.7.10. Items marked **Unreleased** are on the
+source `master` branch after the `v0.7.10` tag and are not in the `0.7.10`
+release; see [Version scope](/docs/reference/status-and-limitations#version-scope).
+
 ## How Defaults Work
 
 Defaults apply only when a field is omitted. Validation runs after defaults, so
@@ -62,7 +66,7 @@ configure a complete TLS identity through
 
 | Field | Default | Notes |
 | --- | --- | --- |
-| `listen.protocol` | `"http3"` | Native ingress protocol |
+| `listen.protocol` | `"http3"` | The only accepted value; validation rejects anything else with `protocol: expected 'http3'`. An `http3` listener serves HTTP/1.1 and HTTP/2 through Pingora and HTTP/3 on the same address and port |
 | `listen.port` | `9889` | Default listener port |
 | `listen.address` | `"0.0.0.0"` | Bind all IPv4 interfaces |
 | `listen.tls.cert` | `""` | Legacy/default certificate path stays empty until set |
@@ -108,11 +112,13 @@ These defaults apply to the top-level `upstream_tls` block and to per-upstream `
 | `upstream.<name>.cache.max_ttl_secs` | `300` | Maximum origin freshness when cache is enabled |
 | `upstream.<name>.tls` | `null` | Uses global `upstream_tls` unless an override block is set |
 
-The cache's `max_ttl_secs` is a local upper bound; it does not make an already
-stale origin response fresh. Freshness accounts for the greater of the
-`Age` header and apparent age derived from `Date`. `Expires` is evaluated
+The cache's `max_ttl_secs` is a local upper bound on the origin freshness
+lifetime. **Unreleased:** freshness deducts the greater of the `Age` header and
+the apparent age derived from `Date` before the cap is applied, so the cap does
+not make an already stale origin response fresh. `Expires` is evaluated
 relative to `Date` when present. Already-stale responses and malformed or
-duplicate freshness headers used in these calculations are not cached.
+duplicate freshness headers used in these calculations are not cached. See
+[Cache and Compression](/docs/configuration/reference#cache-and-compression).
 
 ### Route Defaults
 
@@ -154,12 +160,21 @@ These apply when a backend provides a `health_check` object and omits individual
 | `log.access.mode` | `errors_only` | Successful request access lines are off by default; errors still produce access records |
 | `log.access.sample_ratio` | `0.01` | Fraction of successful requests logged when mode is `sampled`; range `0.0`–`1.0` |
 
+:::note[Unreleased]
+
 File logging is asynchronous: messages are enqueued without waiting for disk
 I/O. Its bounded queue holds 1,024 messages; queue-full or disconnected-writer
 conditions and messages larger than 64 KiB can be dropped. Monitor
 `impulse_application_log_dropped_messages_total` and
 `impulse_application_log_write_failures_total` on the metrics endpoint. Audit
 records written to the application log use a separate synchronous handle.
+
+Request access logs, QUIC request diagnostics, and request tracing fields
+record the request path without its query string, so query credentials and
+signed URL values are not emitted in those fields. Routing and forwarding still
+use the complete request target.
+
+:::
 
 `log.access.mode` also accepts `sampled` and `full`. The sample ratio applies
 only in `sampled` mode.
@@ -168,7 +183,7 @@ only in `sampled` mode.
 
 | Field | Default | Notes |
 | --- | --- | --- |
-| `performance.worker_threads` | detected CPU count | One global data-plane budget shared across listener/protocol groups; automatic sizing uses available parallelism and is capped by the file-descriptor limit |
+| `performance.worker_threads` | detected CPU count | One global data-plane budget shared across listener/protocol groups; range `1`–`1024`. See [Worker Budget](#worker-budget) |
 | `performance.control_plane_threads` | `2` | Tokio control-plane worker count |
 | `performance.packet_shards_per_worker` | `1` | Preserves single-loop packet processing by default |
 | `performance.packet_shard_queue_capacity` | `2048` | Bounded queue depth per shard |
@@ -186,7 +201,7 @@ only in `sampled` mode.
 | `performance.shutdown_drain_timeout_ms` | `5000` | Shutdown drain budget |
 | `performance.udp_recv_buffer_bytes` | `8388608` | 8 MiB UDP receive buffer |
 | `performance.udp_send_buffer_bytes` | `8388608` | 8 MiB UDP send buffer |
-| `performance.h2_pool_max_idle_per_backend` | `256` | Idle HTTP/2 connection pool cap per backend |
+| `performance.h2_pool_max_idle_per_backend` | `256` | Idle upstream keep-alive slots per configured backend; sizes one process-wide Pingora pool. See [Upstream Keep-Alive Pool](#upstream-keep-alive-pool) |
 | `performance.h2_pool_idle_timeout_ms` | `90000` | Idle HTTP/2 pool timeout |
 | `performance.h2_stream_window_bytes` | `8388608` | HTTP/2 upstream stream flow-control window; range `1`–`2147483647` |
 | `performance.h2_connection_window_bytes` | `8388608` | HTTP/2 upstream connection flow-control window; range `1`–`2147483647` |
@@ -194,10 +209,10 @@ only in `sampled` mode.
 | `performance.backend_dns_refresh_interval_ms` | `30000` | DNS refresh interval |
 | `performance.per_backend_inflight_limit` | `64` | Per-backend concurrency cap |
 | `performance.connection_rate_limit_enabled` | `true` | Compile a connection-rate plugin into the active generation when available |
-| `performance.connection_rate_limit_exact_global` | `false` | HTTP/3 connection-rate limits use per-worker buckets unless exact global sharing is enabled |
+| `performance.connection_rate_limit_exact_global` | `false` | New-connection rate limits (HTTP/3 connections and HTTP/1.1/HTTP/2 TCP accepts) use a global bucket per worker unless exact global sharing is enabled; per-source buckets are always per worker |
 | `performance.new_connections_per_sec` | `2000` | Token-bucket steady refill rate |
 | `performance.new_connections_burst` | `500` | Token-bucket burst size |
-| `performance.max_active_connections` | `20000` | Configured active-connection cap; runtime may lower it per listener group to fit the process file-descriptor budget |
+| `performance.max_active_connections` | `20000` | Active-connection cap for HTTP/1.1/HTTP/2 (Pingora) and HTTP/3 connections; runtime may lower it to fit the process file-descriptor budget. See [Active Connection Limit](#active-connection-limit) |
 | `performance.quic_max_idle_timeout_ms` | `5000` | QUIC idle timeout |
 | `performance.quic_initial_max_data` | `10000000` | QUIC connection flow-control window |
 | `performance.quic_initial_max_stream_data` | `1000000` | QUIC stream flow-control window |
@@ -208,6 +223,59 @@ only in `sampled` mode.
 | `performance.request_buffer_global_cap_bytes` | `67108864` | 64 MiB worker request-buffer cap |
 | `performance.unknown_length_response_prebuffer_bytes` | `2097152` | 2 MiB unknown-length prebuffer cap |
 | `performance.client_body_idle_timeout_ms` | `10000` | Client upload idle timeout |
+
+### Worker Budget
+
+`performance.worker_threads` is one data-plane budget shared by every Pingora
+worker and every HTTP/3 execution unit. An HTTP/3 worker costs one execution
+unit with `packet_shards_per_worker: 1`, and one dispatcher plus one thread per
+shard (`packet_shards_per_worker + 1`) with more shards. Each `http3` listener
+forms one Pingora group and one HTTP/3 group, and the minimum budget is one
+worker per Pingora group plus one HTTP/3 worker per HTTP/3 group:
+
+- one listener with the one-shard default: the minimum is `2`, and a budget of
+  `4` gives 2 Pingora workers and 2 HTTP/3 workers
+- one listener with `packet_shards_per_worker: 2`: the minimum is `4`, and
+  budgets of `4`, `5`, and `6` give 1, 2, and 3 Pingora workers next to one
+  HTTP/3 worker
+
+The budget is divided by the minimum and each group gets that many workers; a
+remainder too small for another HTTP/3 worker goes to the Pingora groups.
+
+When omitted, the budget is the detected CPU count: the lower of the CPU
+affinity mask and the cgroup CPU quota. Explicit and automatic budgets are both
+capped at half the soft file-descriptor limit. An explicit value below the
+topology minimum fails at startup with an error naming
+`performance.worker_threads`; a budget that the CPU count or descriptor limit
+reduces below the minimum also fails at startup.
+
+### Upstream Keep-Alive Pool
+
+The Pingora upstream keep-alive capacity is `h2_pool_max_idle_per_backend`
+multiplied by the number of configured backends. It is reduced to fit the soft
+file-descriptor limit after reserving listener sockets, metrics and Control API
+connections, a runtime reserve of 64, and active connections (this reserve is
+capped at half the soft limit). The capacity is then divided evenly across
+Pingora workers; when it is smaller than the worker count, some workers get no
+idle slot. Startup logs the result in a `Pingora keepalive capacity` line, at
+warning level when descriptors reduce it.
+
+### Active Connection Limit
+
+`max_active_connections` limits both ingress paths. Each Pingora listener
+group (all its workers together) admits at most this many TCP connections, and
+each HTTP/3 worker admits at most this many QUIC connections in its own
+connection registry. Connections above the limit are refused and counted in
+`impulse_connection_cap_rejects`. At startup
+the limit is lowered to what the soft file-descriptor limit can serve: the
+soft limit minus listener sockets, metrics and Control API connections, a
+runtime reserve of 64, and the idle keep-alive pool, divided by two (one
+downstream and one upstream descriptor per connection) and by the number of
+listener groups.
+For example, the default `20000` becomes `175` at `ulimit -n 1024`. Startup
+logs a warning with the configured and effective values. An explicitly lower
+value is never raised. See
+[Sizing and Capacity](/docs/operations/sizing-and-capacity).
 
 ## Resilience Defaults
 
@@ -239,6 +307,9 @@ only in `sampled` mode.
 | `resilience.scoped_rate_limits[].key` | `null` | Scope-specific validation or defaults apply |
 | `resilience.scoped_rate_limits[].route_allowlist` | `[]` | Empty means every upstream pool |
 | `resilience.scoped_rate_limits[].idle_ttl_secs` | `300` | Idle local bucket lifetime |
+| `resilience.scoped_rate_limits[].missing_identity` | `legacy_fallback` | **Unreleased:** behavior when the selected identity is missing: `reject`, `skip`, `peer_ip`, or `legacy_fallback` (authority, then path, then method) |
+| `resilience.scoped_rate_limits[].max_identities` | `1024` | **Unreleased:** identity buckets kept per rule; must be greater than `0` |
+| `resilience.scoped_rate_limits[].overflow` | `reject` | **Unreleased:** behavior when the identity table is full after expiry cleanup: `reject` or `skip` |
 
 ### Protocol Policy
 
@@ -269,7 +340,7 @@ only in `sampled` mode.
 | Field | Default | Notes |
 | --- | --- | --- |
 | `resilience.retry_budget.enabled` | `true` | Retry budget enforcement on by default |
-| `resilience.retry_budget.ratio_percent` | `10` | Global retry budget ratio, evaluated in the shared fixed 10-second window |
+| `resilience.retry_budget.ratio_percent` | `10` | Global retry budget ratio. **Unreleased:** evaluated in a shared fixed 10-second window instead of lifetime counts |
 | `resilience.retry_budget.per_route_ratio_percent` | `{}` | No per-route overrides by default |
 
 ### Brownout
@@ -385,6 +456,21 @@ only in `sampled` mode.
 | `observability.routing.include_reason` | `true` | Include decision reasons when routing transparency is enabled |
 | `observability.routing.expose_header` | `false` | Response header exposure disabled by default |
 | `observability.routing.header_name` | `"x-impulse-route-decision"` | Default transparency header name |
+
+## Authentication Defaults
+
+Upstream authentication blocks have their own defaults, listed with their
+fields in [Authentication and Secrets](/docs/configuration/authentication-and-secrets):
+
+- API keys: `header_name` defaults to `x-api-key`
+  ([API Keys](/docs/configuration/authentication-and-secrets#application-programming-interface-api-keys))
+- JWT: `allowed_algorithms` defaults to `[HS256]`, `clock_skew_secs` to `30`,
+  and the JWKS refresh interval, request timeout, cache TTL, and stale window to
+  `300` s, `2000` ms, `900` s, and `3600` s
+  ([JWT Fields](/docs/configuration/authentication-and-secrets#jwt-fields))
+- external authorization: `timeout_ms` defaults to `1000` and `failure_mode`
+  to `fail_closed`
+  ([External Authorization](/docs/configuration/authentication-and-secrets#external-authorization))
 
 ## Secrets Defaults
 

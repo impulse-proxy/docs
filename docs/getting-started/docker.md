@@ -26,12 +26,19 @@ add `sudo` by default; use the host's documented Docker access policy.
 ```
 
 This builds `packaging/docker/Dockerfile` and tags the result
-`impulse:packaging`. The image runs as UID `10001`, uses
-`/var/lib/impulse` as its working directory, and starts:
+`impulse:packaging`; pass another tag as the first argument to override it.
+The image runs as UID `10001`, uses `/var/lib/impulse` as its working
+directory, and starts:
 
 ```text
 /usr/local/bin/impulse --config /etc/impulse/config.yaml
 ```
+
+The builder stage uses the floating `rust:1-bookworm` tag, so the Rust
+toolchain is whichever Rust 1.x release that tag points to at build time, and
+two builds of the same commit can use different compilers. The runtime stage
+is `debian:bookworm-slim`. Pin both base images (for example by digest) when
+you need reproducible production images.
 
 ## Provide Configuration and Certificates
 
@@ -53,8 +60,45 @@ Requirements:
 - mounted files are readable by UID `10001`, unless you deliberately override
   the image user
 
-The packaged development configuration expects certificate filenames from the
-repository `certs/` directory. Replace those files and paths for real use.
+### Create Development Certificates
+
+`config.docker.yaml` reads `/etc/impulse/certs/proxy-cert.pem` and
+`/etc/impulse/certs/proxy-key-pkcs8.pem`, which the commands below mount from
+the repository `certs/` directory. That directory is ignored by Git, so a fresh
+checkout has no certificates and the container exits at startup. Create a
+self-signed development pair (requires OpenSSL):
+
+```bash
+make certs-selfsigned
+```
+
+This writes `certs/proxy-cert.pem` and `certs/proxy-key-pkcs8.pem` (plus DER
+and non-PKCS#8 copies) for `localhost`, `proxy.impulse.local`, `127.0.0.1`,
+and `::1`, valid for 365 days. Replace these files and paths for real use.
+
+### Make the Key Readable by the Image User
+
+`make certs-selfsigned` sets the private keys to mode `600`, owned by your host
+user, so the image user (UID `10001`) cannot read the mounted key and startup
+fails. `packaging/docker/scripts/fix-cert-perms.sh` grants read access through
+a group instead: it sets the group of `certs/`, `proxy-key-pkcs8.pem`, and
+`proxy-cert.pem` to a target group ID, and applies modes `750`, `640`, and
+`644`. Its arguments are the certificate directory (default: the repository
+`certs/`) and the group ID (default: `10001`).
+
+The default group ID does not necessarily match the image: the Dockerfile
+creates the user with a fixed UID but no fixed GID, so the group ID is chosen
+when the image is built. Read it from the image and pass it explicitly:
+
+```bash
+docker run --rm --entrypoint id impulse:packaging
+# uid=10001(impulse) gid=<gid>(impulse) groups=<gid>(impulse)
+
+sudo ./packaging/docker/scripts/fix-cert-perms.sh "$(pwd)/certs" <gid>
+```
+
+Changing a file's group to a group you are not a member of requires root,
+hence `sudo`.
 
 ## Run One Container
 
@@ -96,8 +140,37 @@ Stop it with:
 docker compose -f packaging/docker/docker-compose.yml down
 ```
 
-The Compose service overrides the runtime user to root. Review that
-choice before production; the image itself defaults to UID `10001`.
+The Compose service sets `user: "0"`, so the container runs as root. Root can
+read the mounted key even at mode `600`, which hides the permission problem
+described above: a configuration that works under Compose can still fail with
+`docker run` or any platform that keeps the image's UID `10001`. Review that
+choice before production; the image itself defaults to UID `10001`. The Compose
+service also sets `restart: unless-stopped`.
+
+## Smoke Test
+
+```bash
+./packaging/docker/scripts/smoke-test.sh
+```
+
+The script starts the Compose stack with `--build`, waits up to 30 seconds for
+the `impulse` service to be running, fails if port `9901` or `9902` is
+published, prints the last 120 log lines, and stops the stack on exit. It uses
+the Compose file, so it runs as root and needs the `certs/` files to exist; it
+does not check the permissions step and does not send a request.
+
+## Development Image
+
+`packaging/docker/Dockerfile.dev` is a separate build-and-iterate image, not
+used by any script or by the Compose file. It starts from `rust:1-bookworm`
+with the same native toolchain, copies the repository `config/` and `certs/`
+directories into the image (so create certificates first), runs a debug
+`cargo build -p impulse --bin impulse`, and its default command is
+`cargo run -p impulse --bin impulse -- --config config/config.development.yaml`.
+That configuration binds `127.0.0.1` inside the container and enables the
+Control API on port `9890` with a token read from
+`certs/control-api-admin-token`, so it is not a way to serve traffic to the
+host as written.
 
 ## Production Boundaries
 

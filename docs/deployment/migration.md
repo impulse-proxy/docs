@@ -42,8 +42,8 @@ Do not change its configuration or listener ports.
 ### 2. Configure Impulse
 
 One Impulse listener uses the same address and port for TCP and UDP/QUIC
-traffic. The following example sends every route to an existing
-proxy on `127.0.0.1:443`:
+traffic. The following example sends every request for a subdomain of
+`example.com` to an existing proxy on `127.0.0.1:443`:
 
 ```yaml
 # Pattern A: Impulse in front of NGINX or Envoy
@@ -52,8 +52,8 @@ listen:
   address: "0.0.0.0"
   port: 9889
   tls:
-    cert: /etc/impulse/tls/fullchain.pem
-    key: /etc/impulse/tls/privkey.pem
+    cert: /etc/impulse/certs/fullchain.pem
+    key: /etc/impulse/certs/privkey.pem
 
 upstream:
   existing-proxy:
@@ -73,7 +73,15 @@ upstream:
           success_threshold: 2
 ```
 
-Impulse must present a certificate that clients trust. Configure upstream trust
+A wildcard `route.host` such as `*.example.com` matches any subdomain at any
+depth (`www.example.com`, `a.b.example.com`) but not the apex `example.com`.
+To send the apex as well, add an upstream whose `route.host` is
+`example.com`, or omit `route.host` so the route matches every host. Requests
+whose host matches no route are not forwarded.
+
+The certificate paths are the ones the Debian package's configuration expects;
+the package creates `/etc/impulse/certs/` but not the files. Impulse must
+present a certificate that clients trust. Configure upstream trust
 when the existing proxy uses a private certificate authority, or use an
 explicit `http://` loopback backend when cleartext loopback traffic is
 acceptable for the deployment.
@@ -81,6 +89,14 @@ acceptable for the deployment.
 ### 3. Shift Traffic
 
 Point the Domain Name System (DNS) records or load-balancer target at Impulse.
+Clients connect to port `443`, while this example listens on `9889`: map `443`
+to `9889` (TCP, plus UDP when serving HTTP/3) with the load balancer or a port
+mapping, or set
+`listen.port: 443` (the packaged systemd unit grants `CAP_NET_BIND_SERVICE` for
+this). In this pattern the existing proxy keeps listening on `443`, so do not
+bind both proxies to the same address and port; use the port mapping or a
+separate address.
+
 Use a canary and set the DNS time to live (TTL) before the migration window so
 rollback does not depend on a long cached value.
 
@@ -144,8 +160,8 @@ listen:
   address: "0.0.0.0"
   port: 9889
   tls:
-    cert: /etc/impulse/tls/fullchain.pem
-    key: /etc/impulse/tls/privkey.pem
+    cert: /etc/impulse/certs/fullchain.pem
+    key: /etc/impulse/certs/privkey.pem
 
 upstream:
   static-origin:
@@ -179,8 +195,9 @@ upstream:
           success_threshold: 1
 ```
 
-Add one upstream with a more-specific `route.path_prefix` for each migrated
-route. Longest-prefix matching selects it before the `/` fallback. Remove the
+The listener port and certificate paths follow Pattern A, including the
+`443` to `9889` mapping. Add one upstream with a more-specific
+`route.path_prefix` for each migrated route. Longest-prefix matching selects it before the `/` fallback. Remove the
 fallback only after it receives no traffic.
 
 ## NGINX to Impulse Config Translation

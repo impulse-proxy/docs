@@ -1,10 +1,29 @@
 # Contributor Guide
 
-This page is the concise orientation for contributors changing Impulse. It
-records durable ownership boundaries, invariants, test expectations, benchmark
-policy, and the feature-completion checklist. Detailed setup, branch, commit,
-pull-request, and CI instructions belong to the
-[Impulse contribution guide](https://github.com/impulse-proxy/impulse/blob/master/CONTRIBUTING.md).
+## How to Contribute
+
+Impulse accepts community contributions through
+[GitHub issues](https://github.com/impulse-proxy/impulse/issues). External pull
+requests are not accepted. This policy comes from the
+[Impulse `CONTRIBUTING.md`](https://github.com/impulse-proxy/impulse/blob/master/CONTRIBUTING.md),
+which is authoritative if it changes.
+
+**Bug reports.** Search existing issues first, then include:
+
+- the Impulse version or commit and your operating system
+- the protocol in use (HTTP/1.1, HTTP/2, or HTTP/3)
+- a minimal configuration with secrets and private values removed
+- steps to reproduce, the behavior you expected, and what happened instead
+- relevant logs or error messages
+
+**Feature requests.** Describe the problem you want to solve, the expected
+behavior, and any relevant configuration or operational requirements. For a
+proposed code change, open an issue to discuss the approach; do not submit a
+pull request.
+
+The rest of this page is for the internal contributors who change the code:
+the toolchain, the commands CI runs, ownership boundaries, invariants, test
+expectations, and benchmark policy.
 
 ## Repository Boundary
 
@@ -12,18 +31,99 @@ The code and documentation are maintained in separate repositories:
 
 | Repository | Owns |
 | --- | --- |
-| [`impulse-proxy/impulse`](https://github.com/impulse-proxy/impulse) | Rust workspace, tests, benchmarks, packaging, and the detailed contribution workflow |
+| [`impulse-proxy/impulse`](https://github.com/impulse-proxy/impulse) | Rust workspace, tests, benchmarks, packaging, CI, and the contribution policy |
 | [`impulse-proxy/docs`](https://github.com/impulse-proxy/docs) | Docusaurus product documentation and documentation-site configuration |
 
 Every source, test, benchmark, and packaging path below is relative to an
 **Impulse repository checkout**, not this documentation repository. Run Rust
 commands there. Make product-documentation changes here and coordinate code and
-documentation pull requests when a feature changes public behavior.
+documentation changes when a feature changes public behavior.
 
-The current code and CI configuration are authoritative when a command or path
-differs from this orientation page. Do not reproduce the contribution workflow
-in the docs repository; update the Impulse repository's `CONTRIBUTING.md`
-instead.
+The current code and `.github/workflows/ci.yml` are authoritative when a
+command or path differs from this page.
+
+## Toolchain and Build
+
+The workspace uses Rust edition 2024 and `let` chains, so it needs Rust 1.88 or
+newer. The repository does not pin a toolchain (no `rust-toolchain` file or
+`rust-version` field); CI uses the current stable release. Install the native
+build dependencies listed in
+[Installation](/docs/getting-started/installation#build-and-install-from-source).
+
+The `impulse` binary crate has these Cargo features:
+
+| Feature | Contents |
+| --- | --- |
+| `plugins-full` (default) | All eight plugin features below |
+| `plugins-minimal` | `connection-rate-limit` only |
+| `connection-rate-limit`, `api-key-auth`, `jwt-auth`, `external-auth`, `scoped-rate-limit`, `quota`, `response-cache`, `response-compression` | One plugin each |
+
+`impulse-edge` has the same plugin features plus `bench-support`, which only
+the `hot_path` benchmarks need. See
+[Plugin Build Profiles](/docs/configuration/plugin-builds) for what each
+plugin does.
+
+Make targets in the repository root:
+
+| Target | Command |
+| --- | --- |
+| `make build` | `cargo build --release` |
+| `make build-minimal` | `cargo build -p impulse --bin impulse --release --no-default-features --features plugins-minimal` |
+| `make build-full` | The same with `--features plugins-full` |
+| `make build-custom PLUGIN_FEATURES="<list>"` | The same with your feature list |
+| `make test` | `cargo test --workspace` |
+| `make test-edge` | `cargo test -p impulse-edge` |
+| `make test-transport` | `cargo test -p impulse-transport` |
+| `make certs-selfsigned` | Self-signed development certificate in `certs/` |
+| `make run` | Release build, then run with `config/config.development.yaml` |
+
+`make test-edge` does not set `RUST_TEST_THREADS=1`, so it runs the edge tests
+in parallel, unlike CI. To run them the way CI does:
+
+```bash
+RUST_TEST_THREADS=1 CARGO_BUILD_JOBS=2 cargo test -p impulse-edge
+```
+
+## CI Checks
+
+`.github/workflows/ci.yml` runs on pushes to `master`, on pull requests, weekly
+(Monday 06:00 UTC), and on manual dispatch. The lint and test jobs are gated
+by a path filter on Rust sources, Cargo manifests and configuration,
+`config/`, `ci/`, the `Makefile`, and the workflow itself.
+Run the same commands locally before pushing:
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --lib --bins -- -D warnings -D clippy::unwrap_used -D clippy::expect_used
+cargo test --workspace --exclude impulse-edge
+RUST_TEST_THREADS=1 CARGO_BUILD_JOBS=2 cargo test -p impulse-edge
+```
+
+- The test job runs `cargo test --workspace --exclude impulse-edge` when the
+  whole workspace is in scope. For changes confined to some crates,
+  `ci/affected-packages.sh` selects the affected packages and the job runs
+  `cargo test -p <package> ...` for them instead.
+- The edge tests run in a separate job with `RUST_TEST_THREADS: 1` and
+  `CARGO_BUILD_JOBS: 2`, when `impulse-edge` is affected (always the case when
+  the whole workspace is in scope).
+- `cargo audit` runs on the weekly schedule, on manual dispatch, on `master`,
+  and when a `Cargo.toml` or `Cargo.lock` changes.
+
+### Feature Build Matrix
+
+Two scripts check that plugin feature combinations build and that the workspace
+tests pass with both profiles. They are not run by CI:
+
+| Script | Builds |
+| --- | --- |
+| `scripts/test-build-matrix-minimal.sh` | Each plugin alone, every pair, and all eight together (37 builds; `plugins-minimal` is the same set as `connection-rate-limit` alone) |
+| `scripts/test-build-matrix-full.sh` | All 256 combinations of the eight plugin features, including none |
+
+Both then run
+`cargo test --locked --workspace --no-default-features --features "impulse/<profile>"`
+for `plugins-full` and `plugins-minimal`, and write logs under
+`target/build-matrix-minimal/` or `target/build-matrix-full/` (override with
+`BUILD_MATRIX_LOG_DIR`).
 
 ## Architecture
 
@@ -82,8 +182,7 @@ make the compatibility and migration impact explicit.
 
 ## Testing Expectations
 
-Use the Impulse repository's contribution guide and current CI workflow for the
-exact required commands. The expected coverage shape is:
+Run the [CI checks](#ci-checks) above. The expected coverage shape is:
 
 - Add unit tests beside local parsing, validation, data-structure, selection,
   classification, and rendering logic.
@@ -101,19 +200,22 @@ exact required commands. The expected coverage shape is:
 
 Long-running soak, chaos, interoperability, fuzzing, or capacity work may live
 outside the ordinary unit/integration loop, but it must be identified in the
-pull request when it is necessary to justify safety or performance.
+change description when it is necessary to justify safety or performance.
 
 ## Benchmarking Policy
 
-Criterion microbenchmarks are focused local investigation tools:
+Microbenchmarks are focused local investigation tools:
 
 | Benchmark | Command from the Impulse repository | Scope |
 | --- | --- | --- |
 | `crates/edge/benches/route_index.rs` | `cargo bench -p impulse-edge --bench route_index` | Route-index construction and lookup |
 | `crates/lb/benches/load_balancing.rs` | `cargo bench -p impulse-lb --bench load_balancing` | Pool construction and backend selection |
+| `crates/edge/benches/hot_path.rs` | `cargo bench -p impulse-edge --bench hot_path --features bench-support` | Criterion timings for request validation, response-cache keys, compression decisions, and load-balancing key extraction |
+| `crates/edge/benches/hot_path_allocations.rs` | `cargo bench -p impulse-edge --bench hot_path_allocations --features bench-support` | Not Criterion: prints allocation counts and requested bytes for the same hot-path operations through a counting allocator |
 
-The equivalent Make targets are `bench-route-index` and
-`bench-load-balancing`. Benchmarks are opt-in and are not CI gates. Keep fixture
+The two `hot_path` benchmarks declare `required-features = ["bench-support"]`,
+so Cargo skips them without that feature. The Make targets
+`bench-route-index` and `bench-load-balancing` cover only the first two. Benchmarks are opt-in and are not CI gates. Keep fixture
 construction outside timed loops, compare before/after results on equivalent
 hardware and toolchains, record the environment and variance, and use results
 to explain a focused change. Do not turn one local microbenchmark into a
@@ -121,7 +223,7 @@ universal throughput or latency claim.
 
 Add or extend a benchmark only when a change materially affects a hot path and
 the benchmark measures that path without setup noise. Production capacity
-claims require representative end-to-end testing, not Criterion alone.
+claims require representative end-to-end testing, not microbenchmarks alone.
 
 ## Feature-Addition Checklist
 
@@ -133,11 +235,11 @@ claims require representative end-to-end testing, not Criterion alone.
 - [ ] Benchmark material hot-path changes under the policy above; otherwise do not add ceremonial benchmarks.
 - [ ] Update the canonical configuration, Control API, metrics, or status-and-limitations reference affected by the change.
 - [ ] Keep public crate visibility deliberate; do not widen a façade only to avoid placing code in its owner.
-- [ ] Follow the Impulse contribution guide for formatting, linting, test commands, commits, and pull-request workflow.
+- [ ] Pass the formatting, Clippy, and test commands in [CI Checks](#ci-checks); run a build-matrix script when feature gating changes.
 
 ## Related Pages
 
-- [Impulse Contribution Guide](https://github.com/impulse-proxy/impulse/blob/master/CONTRIBUTING.md)
+- [Impulse `CONTRIBUTING.md`](https://github.com/impulse-proxy/impulse/blob/master/CONTRIBUTING.md)
 - [Architecture Overview](/docs/architecture/overview)
 - [Request Lifecycle](/docs/architecture/request-lifecycle)
 - [Runtime Generation and Configuration Lifecycle](/docs/architecture/runtime-generation)

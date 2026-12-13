@@ -19,11 +19,10 @@ const config: Config = {
   baseUrl: '/docs/',
   trailingSlash: true,
 
-  // GitHub pages deployment config.
-  // If you aren't using GitHub pages, you don't need these.
+  // GitHub Pages is published by .github/workflows/deploy-pages.yml (GitHub
+  // Actions); there is no gh-pages branch and no `docusaurus deploy` step.
   organizationName: 'impulse-proxy',
   projectName: 'docs',
-  deploymentBranch: 'gh-pages',
 
   onBrokenLinks: 'throw',
   onBrokenAnchors: 'throw',

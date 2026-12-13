@@ -37,6 +37,22 @@ the separate transport path retains its own connection and exchange handling.
 Shared edge policy owns admission, circuit and retry decisions, deadlines,
 body guardrails, and terminal outcome meaning.
 
+### Pingora Keep-Alive Pool
+
+The Pingora upstream keep-alive pool has one process-wide idle capacity, not
+a separate pool size per worker. Startup computes it as
+`performance.h2_pool_max_idle_per_backend` multiplied by the number of
+configured backends, lowers it when needed to fit the process file-descriptor
+budget, and divides the result evenly across all Pingora workers of all
+listeners. When the capacity is smaller than the number of Pingora workers, at
+most one listener's workers receive one idle slot each, and every other worker
+keeps no idle upstream connections.
+
+Startup logs the result as `Pingora keepalive capacity scope=global` and, for
+each listener, `scope=listener` with the per-worker capacity. The global line
+is a warning when the descriptor budget reduced the capacity. Sizing guidance
+is in [Capacity Planning](/docs/operations/sizing-and-capacity).
+
 ## Execution Flow
 
 ```mermaid
@@ -100,6 +116,13 @@ Request completion carries backend identity, elapsed time, optional status,
 and a success/neutral/failure classification. Outcome recording applies
 accounting once and forwards health-relevant feedback. The proxy path reports
 what happened on the wire; it does not independently own durable health state.
+
+Passive health counts backend-side, connect, and timeout failures. On the
+Pingora path it ignores errors that originate on the downstream (client) side
+of the proxy and local file-descriptor exhaustion (`EMFILE` or `ENFILE`), so a
+client disconnect or a descriptor shortage on the Impulse host does not mark a
+healthy backend unhealthy. A downstream error still counts when the backend
+request or body timeout had already elapsed.
 
 Health, resolution, and membership are distinct. A backend may retain resolved
 addresses while unhealthy, or remain known while absent from active selector

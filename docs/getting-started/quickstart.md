@@ -1,10 +1,22 @@
 # Quickstart
 
-This guide builds the Impulse source snapshot documented here (`77759659`)
-and proxies one request through its production Pingora HTTP/1.1 ingress.
-HTTP/3 is optional and experimental.
+This guide builds the Impulse source snapshot documented here (`77759659`,
+on `master` after the `v0.7.10` tag; see
+[Version scope](/docs/reference/status-and-limitations#version-scope)) and
+proxies one request through its production Pingora HTTP/1.1 ingress. HTTP/3 is
+optional and experimental.
 
-You need Git, Rust, OpenSSL, Python 3, and `curl`.
+You need Git, Rust 1.88 or newer, OpenSSL, Python 3, `curl`, and the native
+build toolchain for the QUIC and TLS dependencies: a C/C++ compiler, Clang,
+`libclang` development files, CMake, Ninja, `pkg-config`, and Perl. On Debian
+or Ubuntu:
+
+```bash
+sudo apt install -y build-essential clang cmake libclang-dev ninja-build pkg-config perl
+```
+
+See [Installation](/docs/getting-started/installation#build-and-install-from-source)
+for other platforms.
 
 ## 1. Build Impulse
 

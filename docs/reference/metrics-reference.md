@@ -1,7 +1,10 @@
 # Metrics Reference
 
-This page is the authority for metric families emitted by Impulse v0.7.10. It
+This page is the authority for metric families emitted by Impulse 0.7.10. It
 records each family's Prometheus exposition type, labels, unit, and meaning.
+Items marked **Unreleased** are on the source `master` branch after the
+`v0.7.10` tag and are not in the `0.7.10` release; see
+[Version scope](/docs/reference/status-and-limitations#version-scope).
 
 ## Endpoint and Exposition
 
@@ -23,7 +26,7 @@ Unix epoch.
 
 | Metric | Type | Labels | Unit | Meaning |
 | --- | --- | --- | --- | --- |
-| `impulse_requests_total` | counter | — | requests | Requests seen on Pingora HTTP/1.1/HTTP/2 and HTTP/3 ingress. |
+| `impulse_requests_total` | counter | — | requests | Requests seen on Pingora HTTP/1.1/HTTP/2 and HTTP/3 ingress. HTTP/1.1 and HTTP/2 requests are counted since 0.7.7. |
 | `impulse_requests_success` | counter | — | requests | Successful upstream responses across Pingora HTTP/1.1/HTTP/2 and HTTP/3. |
 | `impulse_requests_failure` | counter | — | requests | Failed requests across Pingora HTTP/1.1/HTTP/2 and HTTP/3. |
 | `impulse_request_validation_rejects` | counter | — | requests | Requests rejected by protocol validation. |
@@ -33,12 +36,15 @@ Unix epoch.
 | `impulse_external_auth_timeout` | counter | — | decisions | External-authorization decisions that timed out. |
 | `impulse_external_auth_error` | counter | — | decisions | External-authorization transport or execution failures. |
 | `impulse_request_rate_limited` | counter | — | requests | Requests rejected by scoped rate limits. |
-| `impulse_scoped_rate_limit_outcomes_total` | counter | `outcome` | evaluations | Scoped rate-limit outcomes by bounded result. |
+| `impulse_scoped_rate_limit_outcomes_total` | counter | `outcome` | evaluations | **Unreleased:** scoped rate-limit outcomes by bounded result, one per request evaluated by the scoped rate-limit plugin. |
 
-Scoped rate-limit `outcome` values are `allowed`, `bucket_exhausted`,
-`identity_capacity_exhausted`, `overflow_skipped`, `internal_failure`,
-`missing_identity`, and `invalid_identity`. Identity values are not metric
-labels.
+**Unreleased:** scoped rate-limit `outcome` has seven fixed values: `allowed`,
+`bucket_exhausted`, `identity_capacity_exhausted`, `overflow_skipped`,
+`internal_failure`, `missing_identity`, and `invalid_identity`. Every value is
+exposed from startup, on both ingress paths. Client identities and request
+values are not metric labels. Use it alongside `impulse_request_rate_limited`
+to tell a depleted token bucket from a full identity table, a storage failure,
+or a missing or invalid identity.
 
 The three unlabeled request-total families are coarse compatibility aggregates.
 They remain current and are not deprecated, but they do not identify an
@@ -85,15 +91,24 @@ never select a pool use `route="unrouted"`.
 
 The sampling interval comes from `IMPULSE_ROUTE_LATENCY_SAMPLE_EVERY` and
 defaults to `1`. The three percentile series are gauge-like current values, but
-the v0.7.10 renderer emits no Prometheus `# TYPE` declaration for them; consumers
+the renderer emits no Prometheus `# TYPE` declaration for them; consumers
 therefore parse them as `untyped`.
 
 ## Worker Metrics
 
-Worker metrics carry `worker`, `listener`, and `protocol` labels. `worker` is a
-process-local identity such as `worker-0`; `listener` identifies the listener
-group (or `control` for control-plane work); `protocol` is `http3`,
-`http1+http2`, or `control`.
+Every `impulse_worker_*` family carries the same `worker`, `listener`, and
+`protocol` labels, and Pingora and HTTP/3 workers are separate series:
+
+- `listener` is `listener-<index>@<address>:<port>` for data-plane workers and
+  `control` for control-plane work.
+- `protocol` is `http1+http2` for Pingora workers, `http3` for HTTP/3 workers,
+  and `control` for control-plane work.
+- `worker` is a process-local name, numbered from zero within each listener:
+  `worker-<n>` for a Pingora worker, `worker-<n>-shard-<m>` for each packet
+  shard of HTTP/3 worker `n` (`worker-<n>-shard-0` with the one-shard default),
+  and `worker-<n>-dispatcher` for the dispatcher of an HTTP/3 worker when
+  `packet_shards_per_worker` is greater than `1`. The control-plane series uses
+  `worker="control"`.
 
 | Metric | Type | Labels | Unit | Meaning |
 | --- | --- | --- | --- | --- |
@@ -108,8 +123,8 @@ group (or `control` for control-plane work); `protocol` is `http3`,
 
 | Metric | Type | Labels | Unit | Meaning |
 | --- | --- | --- | --- | --- |
-| `impulse_early_data_accepted` | counter | — | requests | Requests accepted in QUIC early data. |
-| `impulse_early_data_rejected` | counter | — | requests | Requests rejected in QUIC early data. |
+| `impulse_early_data_accepted` | counter | — | requests | HTTP/3 requests received in early data and admitted by the early-data method policy. |
+| `impulse_early_data_rejected` | counter | — | requests | HTTP/3 requests received in early data and rejected, either with `425 Too Early` by the early-data method policy or by request header validation. |
 | `impulse_health_checks_total` | counter | — | checks | Active health checks executed. |
 | `impulse_health_checks_success` | counter | — | checks | Successful active health checks. |
 | `impulse_health_checks_failure` | counter | — | checks | Failed active health checks. |
@@ -134,7 +149,9 @@ Overload `reason` values are `brownout`, `adaptive_admission`, `route_cap`,
 `route_global_cap`, `global_inflight`, `upstream_inflight`,
 `backend_inflight`, `circuit_open`, `request_buffer_cap`,
 `response_prebuffer_cap`, and `connection_cap`. Inflight `scope` is `global` or
-`upstream`.
+`upstream`. The `connection_cap` reason is recorded only by HTTP/3; a Pingora
+connection refused by `max_active_connections` increments only
+`impulse_connection_cap_rejects`.
 
 ## Quota
 
@@ -156,19 +173,25 @@ degraded local-fallback modes.
 
 | Metric | Type | Labels | Unit | Meaning |
 | --- | --- | --- | --- | --- |
-| `impulse_active_connections` | gauge | — | connections | Current active QUIC connections. |
-| `impulse_connection_cap_rejects` | counter | — | connections | New connection attempts rejected by `max_active_connections`. |
+| `impulse_active_connections` | gauge | — | connections | Current active QUIC connections (HELP text "Current active QUIC connections"). HTTP/3 only; Pingora TCP connections are not counted. |
+| `impulse_connection_cap_rejects` | counter | — | connections | New connection attempts rejected by `max_active_connections`, on both HTTP/3 and Pingora TCP ingress. |
 | `impulse_ingress_packets_total` | counter | — | packets | UDP packets processed by ingress. |
 | `impulse_ingress_queue_drops` | counter | — | packets | Packets dropped because an ingress shard queue was full. |
 | `impulse_ingress_queue_drop_bytes` | counter | — | bytes | Datagram bytes dropped because ingress shard queues were full. |
 | `impulse_ingress_queue_bytes` | gauge | — | bytes | Bytes buffered in ingress shard queues. |
 | `impulse_ingress_bad_header_total` | counter | — | packets | Packets dropped because the QUIC header could not be parsed. |
-| `impulse_ingress_rate_limited_total` | counter | — | packets | Initial packets dropped by the new-connection rate limiter. |
+| `impulse_ingress_rate_limited_total` | counter | — | packets or connections | HTTP/3 Initial packets and Pingora TCP accepts refused by the new-connection rate limiter. |
 | `impulse_ingress_unroutable_total` | counter | — | packets | Non-Initial packets received for unknown connections. |
 | `impulse_ingress_draining_drops_total` | counter | — | packets | Packets dropped while the listener is draining. |
 | `impulse_ingress_connection_create_failed_total` | counter | — | packets | Packets dropped because creation of a QUIC connection failed. |
 | `impulse_ingress_version_neg_failed_total` | counter | — | packets | Packets dropped because a version-negotiation response could not be built. |
 | `impulse_scid_rotations` | counter | — | rotations | Source connection ID rotations. |
+
+`impulse_active_connections` is one process-wide gauge set from the connection
+registry of each HTTP/3 worker. Each HTTP/3 worker writes its own registry
+size, so with more than one HTTP/3 worker the value is the count last written
+by one worker, not a process total. The other ingress packet families above are
+HTTP/3 only.
 
 ## Buffer and Body Pressure
 
@@ -292,10 +315,11 @@ timing option.
 
 | Metric | Type | Labels | Unit | Meaning |
 | --- | --- | --- | --- | --- |
-| `impulse_worker_backend_timeouts` | counter | `worker` | events | Backend timeouts attributed to each worker thread. |
-| `impulse_worker_backend_errors` | counter | `worker` | events | Backend errors attributed to each worker thread. |
+| `impulse_worker_backend_timeouts` | counter | `worker`, `listener`, `protocol` | events | Backend timeouts attributed to each worker thread. |
+| `impulse_worker_backend_errors` | counter | `worker`, `listener`, `protocol` | events | Backend errors attributed to each worker thread. |
 
-`worker` uses the process-local form `worker-<zero-based-index>`.
+These families use the same labels and worker names as the other
+`impulse_worker_*` families; see [Worker Metrics](#worker-metrics).
 
 ## Secrets and Certificate Reloads
 
@@ -354,10 +378,10 @@ label. State values are `never_fetched`, `fresh`, `stale`,
 | `impulse_runtime_active_generation` | gauge | — | generation | Active runtime generation identifier. |
 | `impulse_runtime_history_depth` | gauge | — | entries | Retained runtime-history entries visible to the active generation. |
 | `impulse_control_api_connection_limit_drops` | counter | — | connections | Control API connections dropped by its maximum-connection limiter. |
-| `impulse_control_api_audit_event_drops` | counter | — | events | Administrative audit records dropped before persistence. |
+| `impulse_control_api_audit_event_drops` | counter | — | events | Administrative audit records dropped because the file sink or its writer was unavailable or the write failed. A full audit buffer makes the request wait instead of dropping. |
 | `impulse_control_api_audit_write_failures` | counter | — | failures | Audit-sink open or write failures. |
-| `impulse_application_log_dropped_messages_total` | counter | — | messages | Application file-log messages dropped by the bounded queue or writer. |
-| `impulse_application_log_write_failures_total` | counter | — | failures | Application file-log write or flush failures. |
+| `impulse_application_log_dropped_messages_total` | counter | — | messages | **Unreleased:** application file-log messages dropped by the bounded queue or writer. |
+| `impulse_application_log_write_failures_total` | counter | — | failures | **Unreleased:** application file-log write or flush failures. A failed write also counts as a dropped message. |
 | `impulse_watchdog_restart_requests` | counter | — | requests | Restart requests made by the watchdog. |
 | `impulse_watchdog_degraded_windows` | counter | — | windows | Watchdog evaluation windows classified as degraded. |
 | `impulse_runtime_panics` | counter | — | panics | Runtime task panics observed. |

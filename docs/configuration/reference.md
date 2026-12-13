@@ -1,8 +1,11 @@
 # Configuration Reference
 
-Impulse v0.7.10 accepts YAML schema version `1` and rejects unknown fields. This
+Impulse 0.7.10 accepts YAML schema version `1` and rejects unknown fields. This
 page provides concise configuration patterns; each linked topic page owns the
-field definitions, defaults, and validation rules for that area.
+field definitions, defaults, and validation rules for that area. Items marked
+**Unreleased** are on the source `master` branch after the `v0.7.10` tag and are
+not in the `0.7.10` release; see
+[Version scope](/docs/reference/status-and-limitations#version-scope).
 
 The first example is complete. Later examples are valid top-level fragments to
 merge into it or another complete configuration. Replace certificate paths,
@@ -219,9 +222,32 @@ upstream:
 
 `max_bytes` and `max_entries` bound the in-memory cache,
 `max_object_bytes` rejects oversized objects, and `max_ttl_secs` caps origin
-freshness. Responses without a valid origin freshness directive are not
-cached. Compression applies only to eligible negotiated responses at or above
+freshness. Responses marked `no-cache`, `no-store`, or `private`, and responses
+without a valid origin freshness directive, are not cached. The origin
+freshness lifetime comes from `s-maxage`, then `max-age`, then `Expires`.
+Compression applies only to eligible negotiated responses at or above
 `minimum_size_bytes`.
+
+:::note[Unreleased]
+
+Response cache freshness accounts for the age of the response:
+
+- the current age is the greater of the `Age` header and the apparent age
+  derived from `Date` (the time elapsed since `Date`)
+- the current age is deducted from the origin freshness lifetime before the
+  `max_ttl_secs` cap is applied, so `max_ttl_secs` never makes an aged response
+  fresh again
+- `Expires` is evaluated relative to `Date` when `Date` is present
+- already-stale responses are not cached, and neither are responses with a
+  malformed or duplicate `Age` or `Date` header, a duplicate `Expires` header,
+  or an `Expires` value that cannot be used
+
+Cache hit rates can therefore fall for aged responses or responses with invalid
+age metadata. In the `0.7.10` release the freshness lifetime is capped by
+`max_ttl_secs` without deducting the response age, and `Expires` is evaluated
+relative to the local clock.
+
+:::
 
 Build reference: [Plugin Build Profiles](/docs/configuration/plugin-builds).
 

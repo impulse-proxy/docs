@@ -6,9 +6,9 @@ sidebar_position: 1
 ---
 
 Impulse is a Beta edge runtime for controlled production rollout. This guide
-describes source snapshot `77759659` (package version `0.7.10`). It includes
-changes listed under `Unreleased` in the product changelog, so its behavior may
-differ from the `v0.7.10` tag.
+describes the `0.7.10` release. Behavior merged to the source `master` branch
+after the `v0.7.10` tag is marked **Unreleased** and is not in `0.7.10`; see
+[Version scope](/docs/reference/status-and-limitations#version-scope).
 Pingora serves production HTTP/1.1 and HTTP/2 traffic, while HTTP/3 remains
 experimental. The ingress paths share routing, policy, runtime generations, and
 observability, with protocol-specific backend selection and exchange paths.

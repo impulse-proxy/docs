@@ -111,8 +111,8 @@ Those views should provide:
 - quota backend health summary
 - watchdog state
 - observability contract version
-- audit schema version
-- dashboard and documentation references
+- audit schema version and audit sink state
+- legacy dashboard identifiers
 - recent admin actions
 
 ## Metrics Endpoint
@@ -176,6 +176,30 @@ Use it when you need:
 
 The audit stream is low-cardinality and operator-oriented. It is not a request-body or request-header log.
 
+### Audit Delivery
+
+Audit delivery favors completeness over Control API latency:
+
+- With `sink: file`, events pass through a bounded buffer of 1,024 events to a
+  dedicated writer thread. When the buffer is full, the Control API request
+  that emits the event waits for space; the event is not dropped. A stalled
+  audit file (for example, a slow or blocked disk) can therefore slow Control
+  API requests.
+- An event is dropped only when the sink or writer is unavailable: the writer
+  thread failed to start (events are dropped until the process restarts), the
+  file cannot be opened, or a write fails. If the writer thread has stopped,
+  Impulse falls back to a synchronous append and drops the event only if that
+  also fails.
+- With `sink: log`, an event is dropped when the audit log target is not
+  enabled in the process logger.
+
+Watch `impulse_control_api_audit_event_drops` for dropped events and
+`impulse_control_api_audit_write_failures` for open or write failures. The
+`observability.audit_sink` block in `GET /admin/runtime` reports
+`degraded: true` with `reason: writer_thread_start_failed` when the file
+writer could not start. Sink fields are defined in
+[Observability and Control Configuration](/docs/configuration/observability-and-control#audit-output).
+
 ## Runtime View Contract
 
 All control-plane services should depend on the same runtime model:
@@ -200,11 +224,14 @@ The runtime/control-plane views now expose:
 - current active generation
 - observability contract version
 - audit schema version
+- audit sink state (`audit_sink`: enabled, target, degraded, reason)
 - backend health summary
 - quota backend health summary
 - recent tracked admin/runtime actions when history exists
 - legacy dashboard identifiers
-- documentation references
+
+The block has no documentation-reference field. Field details are in the
+[Control API Reference](/docs/reference/control-api-reference#get-adminruntime).
 
 This lets operators move from:
 

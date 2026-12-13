@@ -1,7 +1,10 @@
 # Distributed Quota Policy Contract
 
-This page defines the behavior that Impulse v0.7.10 preserves across configuration,
-counter backends, admission responses, metrics, and Control API state. Use
+This page defines the behavior that Impulse 0.7.10 preserves across configuration,
+counter backends, admission responses, metrics, and Control API state. Items
+marked **Unreleased** are on the source `master` branch after the `v0.7.10` tag
+and are not in the `0.7.10` release; see
+[Version scope](/docs/reference/status-and-limitations#version-scope). Use
 [Resilience, Rate Limits, and Quota](/docs/configuration/resilience) for the
 exact schema and [Distributed Quota Operations](/docs/operations/distributed-quota)
 for Redis deployment and incident handling.
@@ -52,6 +55,29 @@ Selector extraction has these invariants:
    hashed before entering storage keys or bounded-cardinality telemetry.
 6. Distributed quota never silently substitutes an `unknown` identity and
    does not use the legacy fallback behavior of scoped rate limits.
+7. Request-derived values are trimmed; a value longer than 256 bytes after
+   trimming is invalid.
+
+### Request-Key Source Rules
+
+| Source | Matching and decoding | Missing | Invalid |
+| --- | --- | --- | --- |
+| `header:<name>` | Header names are lowercased and match case-insensitively | Header absent, empty, or not valid UTF-8 | Value over 256 bytes |
+| `cookie:<name>` | **Unreleased:** the cookie name matches exactly, so `Session` and `session` are different cookies. In `0.7.10` it matches case-insensitively | `Cookie` header or named cookie absent, or empty value | Value over 256 bytes |
+| `query:<name>` | Parameter names and values are percent-decoded, and `+` is decoded as a space, before comparison. **Unreleased:** the decoded name matches exactly, so `Tenant` and `tenant` are different parameters. In `0.7.10` it matches case-insensitively | Parameter absent or empty | The decoded name occurs more than once, a malformed percent escape, a value that does not decode to UTF-8, or a value over 256 bytes |
+| `bearer_token` | Reads `Authorization`; the `Bearer` scheme matches case-insensitively | `Authorization` absent | Not a `Bearer` credential, or an empty token |
+
+A header whose value is not valid UTF-8 is treated as missing by quota and
+yields `selector_identity_missing`. **Unreleased:** scoped rate limits treat
+the same value as an invalid identity (in `0.7.10` they treat it as missing);
+see
+[Scoped Rate Limits](/docs/configuration/resilience#scoped-rate-limits).
+
+**Unreleased:** scoped rate limits gain `missing_identity`, `max_identities`,
+and `overflow`. None of them applies to distributed quota: a missing quota
+selector always yields `selector_identity_missing`, and quota counter capacity
+is bounded by the backend limits in
+[Counter and Capacity Contract](#counter-and-capacity-contract).
 
 The exact source compatibility matrix is in
 [Selector Composition](/docs/configuration/resilience#request-key-sources-and-selector-composition).

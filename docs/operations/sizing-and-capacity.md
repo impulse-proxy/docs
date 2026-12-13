@@ -35,10 +35,10 @@ healthy backend. A limit protects a resource; it is not a throughput target.
 
 | Decision | Primary configuration | Impulse evidence | Host or infrastructure evidence |
 | --- | --- | --- | --- |
-| File-descriptor limit | systemd `LimitNOFILE` or host service limit | No direct FD metric; `impulse_active_connections` provides only workload context | Process open-FD count and FD limit; socket counts by state |
+| File-descriptor limit | systemd `LimitNOFILE` or host service limit | No FD metric; the startup topology, keep-alive capacity, and connection-limit log lines show what the descriptor limit reduced | Process open-FD count and FD limit; socket counts by state |
 | UDP socket buffers | `performance.udp_recv_buffer_bytes`, `performance.udp_send_buffer_bytes` | `impulse_ingress_packets_total`, `impulse_ingress_queue_bytes`, `impulse_ingress_queue_drops`, `impulse_ingress_queue_drop_bytes` | Effective socket sizes, kernel UDP receive/send errors, interface drops |
 | Worker and shard count | `performance.worker_threads`, `performance.packet_shards_per_worker`, `performance.reuseport`, `performance.pin_http3_workers` | `impulse_worker_requests_total`, `impulse_worker_ingress_packets_total`, `impulse_worker_requests_failure`, `impulse_worker_ingress_queue_drops` | CPU utilization by thread/core, scheduler pressure, IRQ distribution |
-| Connection capacity | `performance.max_active_connections`, `performance.new_connections_per_sec`, `performance.new_connections_burst` | `impulse_active_connections`, `impulse_connection_cap_rejects`, `impulse_ingress_rate_limited_total` | TCP connection count, QUIC client concurrency, FD count, CPU, memory |
+| Connection capacity | `performance.max_active_connections`, `performance.new_connections_per_sec`, `performance.new_connections_burst` | `impulse_connection_cap_rejects`, `impulse_ingress_rate_limited_total`, `impulse_active_connections` (HTTP/3 only) | TCP connection count, QUIC client concurrency, FD count, CPU, memory |
 | Stream and request concurrency | QUIC stream limits, global/upstream/backend inflight limits, route caps | `impulse_overload_shed_by_reason_total`, `impulse_inflight_wait_admit_total`, `impulse_upstream_request_latency_ms`, `impulse_backend_timeouts` | Backend saturation, CPU, memory, and test-client completion rates |
 | Packet queues | `packet_shard_queue_capacity`, `packet_shard_queue_max_bytes` | `impulse_ingress_queue_bytes`, `impulse_ingress_queue_drops`, `impulse_worker_ingress_queue_drops` | Kernel/network drops and host memory |
 | Body buffers | Request-buffer and response-prebuffer caps; body-size limits | `impulse_request_buffered_bytes`, `impulse_request_buffered_high_watermark_bytes`, `impulse_request_buffer_limit_rejects`, `impulse_response_prebuffer_limit_rejects` | RSS/cgroup memory, reclaim, swap, and OOM events |
@@ -100,24 +100,89 @@ before deciding which layer needs capacity.
 each UDP worker socket. More of any of these consumes threads and scheduling
 capacity; none guarantees higher throughput.
 
-`worker_threads` is one global data-plane budget shared across every configured
-listener and protocol group. Each listener has a Pingora H1/H2 group; an
-`http3` listener also has an HTTP/3 dispatcher and its packet-shard threads.
-Those execution threads all count toward the budget. An explicit value must be
-large enough for the configured topology.
+### Worker budget
 
-When unset, the budget is sized from the CPUs available to the data plane and
-capped by the process file-descriptor limit. CPU affinity and Linux cgroup CPU
-quota affect available parallelism. Pingora worker count is the portion of the
-global budget left after accounting for the other listener/protocol execution
-units; it does not simply equal `worker_threads`. The Pingora keep-alive pool is
-divided across Pingora workers and bounded by the descriptor budget. Account for
-both downstream and upstream TCP/TLS sockets when sizing `LimitNOFILE`; the
-effective pool may be smaller than its configured idle connection limit.
+`worker_threads` is one global data-plane budget shared across every configured
+listener. `listen.protocol` accepts only `http3`, so every listener has two
+groups: a Pingora HTTP/1.1 and HTTP/2 group and an HTTP/3 group. Each execution
+thread costs one slot of the budget:
+
+- a Pingora worker costs 1 slot;
+- an HTTP/3 worker costs 1 slot with the default `packet_shards_per_worker: 1`,
+  and `packet_shards_per_worker + 1` slots (one dispatcher plus one thread per
+  shard) with two or more shards.
+
+The minimum budget is one Pingora worker plus one HTTP/3 worker per listener:
+2 slots per listener with one shard, 4 slots per listener with two shards.
+
+The budget comes from one of two sources:
+
+- **Explicit:** `performance.worker_threads` (1 to 1024). A value below the
+  topology minimum fails at startup with an error that names
+  `performance.worker_threads` and the required minimum.
+- **Automatic (unset):** the detected CPU count, which is the lower of the CPU
+  affinity mask and the Linux cgroup CPU quota.
+
+Either value is then capped at half the soft file-descriptor limit
+(`RLIMIT_NOFILE`). If the CPU count or that cap leaves fewer slots than the
+minimum, startup fails with an error that says which limit allows how many
+workers. On a host with one available CPU, the automatic budget is below the
+minimum of 2, so set `worker_threads` explicitly.
+
+Allocation divides the budget by the minimum and gives each group that many
+workers. The remainder goes, in listener order, one extra worker to each group
+whose cost still fits; anything left after that goes to the Pingora groups.
+For one listener:
+
+| `packet_shards_per_worker` | Budget | Pingora workers | HTTP/3 workers |
+| --- | --- | --- | --- |
+| 1 (default) | 2 | 1 | 1 |
+| 1 (default) | 4 | 2 | 2 |
+| 2 | 4 | 1 | 1 (3 threads) |
+| 2 | 5 | 2 | 1 (3 threads) |
+| 2 | 6 | 3 | 1 (3 threads) |
+
+Pingora worker count is therefore not `worker_threads`. Confirm the result in
+the [startup log lines](#confirm-the-effective-topology-at-startup).
+
+`performance.reuseport` must be `true` whenever `worker_threads` is greater
+than 1. Because every listener needs at least two slots, every configuration
+that starts has `reuseport: true`.
 
 `performance.pin_http3_workers` defaults to `false`. When enabled, it pins both
 HTTP/3 and Pingora data-plane workers to their assigned CPUs; the older
 `pin_workers` name remains an accepted configuration alias.
+
+### Upstream keep-alive pool
+
+The Pingora upstream keep-alive pool has one global capacity:
+`performance.h2_pool_max_idle_per_backend` (default 256) multiplied by the
+number of configured backends across all upstreams. Impulse lowers that
+capacity to fit the soft descriptor limit after reserving:
+
+- one descriptor per listener socket (one per Pingora worker and one per
+  HTTP/3 worker);
+- active connections: the lower of `max_active_connections` and
+  `soft limit / connection groups / 2`, for each connection group (each
+  listener counts as two groups, Pingora and HTTP/3);
+- `max_connections + 1` for each of the metrics and Control API endpoints that
+  is enabled;
+- 64 descriptors for the runtime.
+
+Because the active-connection reserve is capped at half the soft limit, a
+single-backend pool keeps its 256 slots at soft limits of 1024, 4096, and
+65535. When descriptors reduce the capacity, startup logs a warning.
+
+The capacity is then divided evenly across all Pingora workers. If it is
+smaller than the total Pingora worker count, only the listener with the fewest
+Pingora workers that still fit gets one idle slot per worker, and every other
+Pingora worker gets none. Each Pingora listener group fixes its per-worker pool
+size when the group starts.
+
+Account for both downstream and upstream TCP/TLS sockets when sizing
+`LimitNOFILE`.
+
+### Choosing and changing the topology
 
 Choose a baseline that leaves CPU for the kernel, control plane, TLS, metrics,
 logging/tracing, and co-located agents. Do not assume one worker per logical CPU
@@ -133,10 +198,19 @@ Use:
 - host CPU by thread/core, run-queue pressure, context switches, and throttling
   to distinguish compute saturation from backend delay
 
-Multiple workers require `performance.reuseport: true`. Enable CPU pinning only
-when the target host and IRQ topology show a repeatable benefit. Worker and
-control-plane thread changes include startup-owned settings; use the activation
-plan and a drain-aware restart when required.
+Enable CPU pinning only when the target host and IRQ topology show a repeatable
+benefit.
+
+Of the topology settings, only `performance.control_plane_threads` is
+restart-required; activation rejects a change to it. Changes to
+`worker_threads`, `packet_shards_per_worker`, `packet_shard_queue_capacity`,
+`packet_shard_queue_max_bytes`, `pin_http3_workers`, `reuseport`, and the UDP
+buffer sizes are accepted by activation. After the new generation commits,
+Impulse starts a replacement listener group on the same address and drains the
+old one; until the replacement is running, the old topology keeps serving. See
+[Listener group replacement](/docs/operations/reload-and-drain#listener-group-replacement).
+The CPU count and descriptor limit are detected once per process, so raising
+`LimitNOFILE` or the CPU quota takes effect only after a restart.
 
 ## Connection, Stream, and Admission Limits
 
@@ -144,37 +218,142 @@ These controls protect different scopes and should be sized together:
 
 | Boundary | Fields | Interpretation |
 | --- | --- | --- |
-| New QUIC connection rate | `performance.new_connections_per_sec`, `performance.new_connections_burst` | Token bucket for unknown Initial packets; existing connections are not charged |
-| Active QUIC connections | `performance.max_active_connections` | Configured cap; the runtime may lower the effective limit per listener group to fit its file-descriptor budget |
+| New connection rate | `performance.new_connections_per_sec`, `performance.new_connections_burst` | Token buckets per data-plane worker, charged for every Pingora TCP accept and every HTTP/3 Initial packet that does not match an existing connection |
+| Active connections | `performance.max_active_connections` | Cap on Pingora TCP connections per listener group and on HTTP/3 connections; the runtime may lower it to fit the file-descriptor budget |
 | QUIC flow control | `performance.quic_initial_max_data`, `performance.quic_initial_max_stream_data` | Advertised connection and stream byte windows |
 | QUIC stream count | `performance.quic_initial_max_streams_bidi`, `performance.quic_initial_max_streams_uni` | Advertised stream concurrency; bidirectional value also bounds the request-stream map |
 | Request concurrency | `performance.global_inflight_limit`, `performance.per_upstream_inflight_limit`, `performance.per_backend_inflight_limit` | Admission and transport protection at successively narrower scopes |
 | Route/upstream caps | `resilience.route_queue.global_cap`, `default_cap`, and `caps` | Additional concurrent admission boundaries |
 
-`impulse_active_connections` covers both ingress implementations. Combine it
-with host TCP/socket/FD measurements when
-both ingress paths carry traffic.
+### Active connection limit
+
+`performance.max_active_connections` (default 20000) applies to both ingress
+paths:
+
+- **Pingora:** one counter per listener group, shared by the group's workers
+  and checked on every accepted TCP connection. A rejected connection
+  increments `impulse_connection_cap_rejects` only.
+- **HTTP/3:** checked for each new connection after the connection-rate check.
+  Each HTTP/3 worker, or each packet shard when `packet_shards_per_worker` is
+  above 1, counts its own connections, so the HTTP/3 total for a listener can
+  exceed the value. A rejected connection increments
+  `impulse_connection_cap_rejects` and
+  `impulse_overload_shed_by_reason_total{reason="connection_cap"}`.
+
+Impulse lowers the configured value to fit the soft descriptor limit, budgeting
+one downstream and one upstream descriptor per connection:
+
+```text
+(soft limit - listener sockets - metrics and Control API reserves - 64 - effective keep-alive pool) / 2 / connection groups
+```
+
+The reserves are the same as for the
+[keep-alive pool](#upstream-keep-alive-pool), and each listener counts as two
+connection groups. The effective limit is the lower of this value and the
+configured one, so an explicitly lower value is never raised. For example,
+with one listener, four listener sockets, a 256-slot pool, and the metrics and
+Control API endpoints disabled, the default 20000 becomes 175 at a soft limit
+of 1024. When the limit is reduced, Impulse logs a warning with the configured
+limit, the reduced limit, and the soft limit. Raise `LimitNOFILE` to allow more
+concurrent connections.
+
+`impulse_active_connections` counts HTTP/3 connections only; Pingora TCP
+connections are never included. Each HTTP/3 worker or shard writes its own
+connection count to the gauge, so with more than one it shows the most recent
+update rather than a total. Use host socket counts for Pingora connections and
+for an exact HTTP/3 total.
+
+### Connection rate limit
+
+The connection-rate plan (`performance.connection_rate_limit_enabled`, default
+`true`, in builds with the `connection-rate-limit` feature) runs for every
+Pingora TCP accept and for every HTTP/3 Initial packet that does not match an
+existing connection. Its buckets are kept per data-plane worker slot: each
+Pingora worker and each HTTP/3 worker or shard has its own. With `N` slots, the
+aggregate rate and burst can reach `N` times the configured values. Set
+`performance.connection_rate_limit_exact_global: true` to replace the
+per-worker global bucket with one shared bucket; the per-source-address bucket,
+with the same rate and burst, stays per worker. A rejected connection
+increments `impulse_ingress_rate_limited_total`. Scoped request-rate rules are
+separate and keep their shared per-rule budgets.
+
+### Request admission
+
+Request overload admission applies to HTTP/3 and, since 0.7.9, to Pingora
+HTTP/1.1 and HTTP/2. A Pingora request takes the adaptive-admission slot, the
+route queue slot (global and per-route caps), the global in-flight permit, and
+the per-upstream in-flight permit once, after routing, authentication, and the
+body-size check. It holds them until the request completes, including across
+retries to another backend. A request that cannot get a permit receives `503`
+with a `Retry-After` header (`resilience.route_queue.shed_retry_after_seconds`,
+default 1) and the reason in the body. With the defaults
+(`global_inflight_limit` 4096, `per_upstream_inflight_limit` 1024), more
+concurrent HTTP/1.1 and HTTP/2 requests than a limit allows are shed; raise the
+limits before relying on higher concurrency.
+
+`performance.per_backend_inflight_limit` is not a Pingora admission permit. It
+is multiplied by `performance.worker_threads`; on Pingora the product sets the
+HTTP/2 stream limit of each backend peer, and on HTTP/3 it sizes a per-backend
+semaphore for upstream exchanges.
 
 Use `impulse_connection_cap_rejects`,
 `impulse_ingress_rate_limited_total`, and
 `impulse_overload_shed_by_reason_total` to learn which boundary is active.
-`reason` distinguishes connection, global/upstream/backend inflight, route,
-adaptive-admission, brownout, circuit, and buffer pressure. A rising 503 rate
-alone is not evidence that a particular limit should be raised.
-
-HTTP/3 connection-admission buckets are per data-plane worker by default, so
-with `N` workers the aggregate configured rate and burst can reach `N` times
-the per-worker values. Set
-`performance.connection_rate_limit_exact_global: true` for one shared exact
-bucket. This multiplication applies only to HTTP/3 Initial packets; it is
-separate from request overload admission, which applies to HTTP/3 and Pingora
-HTTP/1.1/HTTP/2 traffic. Scoped request-rate rules keep their shared per-rule
-budgets.
+`reason` distinguishes connection cap, global/upstream/backend inflight, route,
+adaptive-admission, brownout, circuit, and buffer pressure; the `connection_cap`
+value comes only from HTTP/3, because Pingora connection-cap rejections
+increment only `impulse_connection_cap_rejects`. Pingora request sheds are
+included in the overload counters. A rising 503 rate alone is not evidence that
+a particular limit should be raised.
 
 Before increasing concurrency, verify that CPU and memory retain headroom,
 backend latency does not collapse, timeouts and passive health failures stay
 acceptable, and the node recovers promptly after overload. Before lowering a
 limit, verify that deliberate shedding still meets the service objective.
+
+## Confirm the Effective Topology at Startup
+
+Since 0.7.7, Impulse logs the values it actually uses. Check these lines first
+when confirming the worker split, the keep-alive pool, and the effective
+`max_active_connections`.
+
+Once at startup, after every listener group has started (`info`):
+
+```text
+Impulse listener topology listeners=<n> configured_worker_threads=<n> worker_threads_explicit=<bool> automatic_worker_budget=<n> file_descriptor_worker_capacity=<Some(n)|None> effective_worker_budget=<n> packet_shards_per_worker=<n> reuseport=<bool> pin_http3_workers=<bool>
+Listener <address>:<port> effective http3_workers=<n> pingora_workers=<n> packet_shards_per_worker=<n>
+```
+
+The second line repeats for each listener group. `file_descriptor_worker_capacity`
+is half the soft descriptor limit, or `None` when the limit is unlimited or
+unreadable.
+
+When a Pingora listener group starts, at startup or as a
+[replacement](/docs/operations/reload-and-drain#listener-group-replacement):
+
+```text
+Pingora keepalive capacity scope=global total_workers=<n> configured_capacity=<n> fd_limited_capacity=<n> total_capacity=<n>
+Pingora keepalive capacity scope=listener listener=<address>:<port> listener_workers=<n> total_capacity=<n> per_worker_capacity=<n>
+```
+
+The `scope=global` line is logged once, for the first listener with Pingora
+workers. When the descriptor limit reduces the pool, it is logged at `warn` as
+`Pingora keepalive capacity limited by file descriptor budget scope=global ...`
+with the same fields.
+
+Each time Impulse builds a runtime generation (at startup and when staging a
+candidate configuration):
+
+```text
+Runtime performance inflight_limits global_inflight_limit=<n> per_upstream_inflight_limit=<n> per_backend_inflight_limit=<n> max_active_connections=<effective>
+```
+
+When the descriptor limit lowers `max_active_connections`, the same build also
+logs at `warn`:
+
+```text
+Active connection limit reduced by file descriptor budget scope=per_listener_group configured_limit=<n> fd_limited_limit=<n> soft_limit=<Some(n)|None>
+```
 
 ## Queue and Memory Limits
 

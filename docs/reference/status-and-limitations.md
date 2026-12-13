@@ -1,11 +1,35 @@
 # Feature and Limitation Matrix
 
-This is the canonical capability summary for the current Impulse source at
-package version `0.7.10`. It includes post-tag changes listed under `Unreleased`
-in the product changelog; those changes are not necessarily in the `v0.7.10`
-tag. Impulse is Beta software intended for controlled production rollout.
-Pingora HTTP/1.1 and HTTP/2 are the production ingress path; HTTP/3 remains
-experimental.
+This is the canonical capability summary for Impulse `0.7.10`. Behavior that
+exists only on the source `master` branch is marked **Unreleased**; see
+[Version scope](#version-scope). Impulse is Beta software intended for
+controlled production rollout. Pingora HTTP/1.1 and HTTP/2 are the production
+ingress path; HTTP/3 remains experimental.
+
+## Version scope
+
+The documentation describes the `0.7.10` release (tag `v0.7.10`) and the
+changes merged to the source `master` branch after that tag. Everything not
+otherwise marked applies to `0.7.10`.
+
+Items marked **Unreleased** are listed under `Unreleased` in the product
+`CHANGELOG.md` and are not in the `0.7.10` release. They include:
+
+- scoped rate-limit `missing_identity`, `max_identities`, and `overflow`;
+- case-sensitive query and cookie selector names;
+- `impulse_scoped_rate_limit_outcomes_total` and the two application log
+  counters;
+- the queued application file logger and its shutdown flush;
+- query strings omitted from access logs, QUIC diagnostics, and trace fields;
+- the fixed 10-second retry budget window;
+- response cache freshness based on `Age`, `Date`, and `Expires`.
+
+Configuration rejects unknown fields, so a `0.7.10` binary refuses YAML that
+uses an unreleased key. Run a build from `master` to use these items, or wait
+for the next tagged release. These labels are removed when that release is
+tagged.
+
+## Capabilities
 
 | Status | Meaning |
 | --- | --- |
@@ -75,7 +99,7 @@ not mean the features or metrics are supported; treat them as source cleanup
 follow-ups and update or remove those artifacts before relying on them.
 
 Release changes are recorded in the product repository's `CHANGELOG.md`. The
-reviewed source contains tags through `v0.7.10`; this checkout is 18 commits
-past that tag. Public GitHub Release assets and package publication were not
-confirmed. Check the changelog and release page before treating post-tag source
-changes as part of a published binary.
+latest tag is `v0.7.10`; changes merged after it are listed under `Unreleased`
+(see [Version scope](#version-scope)). Public GitHub Release assets and package
+publication were not confirmed. Check the changelog and release page before
+treating post-tag source changes as part of a published binary.
